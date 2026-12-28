@@ -234,7 +234,7 @@ Use a real Postgres for integration tests.
 3. **Ingest:** validation, storage, recompute, rejected rows, replay test, seed.
 4. **API:** auth, lookup, search, priorities, contact flags, audit, tenant isolation tests.
 5. **Operability:** status JSON and page, log privacy test. Redeploy.
-6. **Docs:** README, `ARCHITECTURE.md`, `AI_USAGE.md`, then check the live URL.
+6. **Docs:** README, `ARCHITECTURE.md`, then check the live URL.
 
 If time runs short, cut in this order: HTML styling, extra search filters, metrics. Never cut suppression, idempotency, tenant isolation or tests.
 

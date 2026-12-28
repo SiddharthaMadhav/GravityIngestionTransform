@@ -3,8 +3,8 @@
 Merges Atlasyn Health member exports and recent claims into one golden record per
 member, and serves those records to care-management agents. All data is synthetic.
 
-**Status:** milestone 4 of 6. The API is in place. The admin page and the full
-documentation are still to come.
+**Status:** milestone 5 of 6. The API and the admin page are in place. The full
+documentation and the deployment are still to come.
 
 ## Run locally
 
@@ -12,7 +12,7 @@ Needs Node.js 22+ and Docker.
 
 ```sh
 npm ci
-cp .env.example .env            # then fill in the three API keys
+cp .env.example .env            # then fill in the API keys and SESSION_SECRET
 docker compose up -d --wait db   # Postgres on localhost:5433
 npm run dev
 ```
@@ -44,6 +44,10 @@ curl -H "$ADMIN" localhost:3000/v1/admin/status
 Search accepts `care_manager_id`, `gap`, `risk_level`, `contactable`, `limit` (100 at most) and
 `cursor`. An unknown query parameter is refused, so member details cannot end up in a URL unnoticed.
 
+The same status is a plain page at `/admin`: sign in with the admin key. The session ends after
+15 minutes without activity, because workstations are shared. This covers only our admin page;
+sessions for care managers belong to the app that calls this API.
+
 ## Run everything in Docker
 
 ```sh
@@ -66,7 +70,7 @@ Set `TEST_DATABASE_URL` to use a different server; its user must be able to crea
 
 1. Create a project with a Postgres service and a service from this repo. Railway builds the `Dockerfile`.
 2. On the app service, set `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, `SEED_ON_START` to `true`,
-   and the three API keys. Railway sets `PORT`.
+   the three API keys and `SESSION_SECRET`. Railway sets `PORT`.
 3. Set the health check path to `/readyz`.
 
 Migrations run at startup under an advisory lock, so there is no separate release step.
@@ -96,6 +100,11 @@ Migrations run at startup under an advisory lock, so there is no separate releas
 - **Search pages by `member_ref`.** The cursor is in the URL, so it must not contain `mbr_id`.
 - **Keys come from the environment.** At startup the stored hashes are made to match it, so
   changing a variable retires the old key.
+- **Admin sessions hold no secret.** The cookie is a signed key ID and expiry time. The key is
+  checked again on every visit, so retiring it ends its sessions. Signing out clears the cookie
+  in that browser; a copy taken earlier would still work until its 15 minutes are up.
+- **Logs are safe by default.** Errors are logged by type, code and stack frames, never by
+  message, because Postgres quotes member data in its messages.
 - **The bundled files belong to Harborview.** An admin of another tenant cannot load them.
 - **Links survive a rebuild.** `member_ref` lives in its own table, so `golden_members` can be
   emptied and rebuilt from the stored versions, suppressions and claims.

@@ -14,7 +14,7 @@ export interface Auth {
 // protect short, guessable secrets, which config.ts does not allow.
 const hashKey = (key: string) => createHash('sha256').update(key).digest('hex');
 
-// These two functions are the only ones without a tenantId argument: the key is
+// The functions in this file are the only ones without a tenantId argument: the key is
 // what tells us the tenant.
 
 /** Makes the stored keys match the configured ones, so changing a key retires the old one. */
@@ -40,6 +40,16 @@ export async function syncApiKeys(
       [rows],
     );
   });
+}
+
+/** For admin page sessions, which hold a key ID. Null once the key is retired. */
+export async function findAdminById(pool: pg.Pool, keyId: string): Promise<Auth | null> {
+  const { rows } = await pool.query<Auth>(
+    `SELECT tenant_id AS "tenantId", key_id AS "keyId", role
+     FROM api_keys WHERE key_id = $1 AND role = 'admin'`,
+    [keyId],
+  );
+  return rows[0] ?? null;
 }
 
 export async function findKey(pool: pg.Pool, key: string): Promise<Auth | null> {

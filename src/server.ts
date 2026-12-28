@@ -8,7 +8,8 @@ import { createLogger } from './logger.js';
 const logger = createLogger();
 const config = loadConfig(process.env);
 const pool = createPool(config.DATABASE_URL, logger);
-const app = buildApp({ pool, logger });
+const app = buildApp({ pool, logger, sessionSecret: config.SESSION_SECRET });
+if (!config.SESSION_SECRET) logger.warn('SESSION_SECRET is not set, so /admin is off');
 
 let stopping = false;
 async function stop(exitCode: number): Promise<void> {
@@ -18,6 +19,11 @@ async function stop(exitCode: number): Promise<void> {
   await pool.end();
   process.exit(exitCode);
 }
+// Node would print the raw error, which can quote member data. Log it safely instead.
+process.on('uncaughtException', (err) => {
+  logger.fatal({ err }, 'unexpected error');
+  void stop(1);
+});
 process.on('SIGTERM', () => void stop(0));
 process.on('SIGINT', () => void stop(0));
 
