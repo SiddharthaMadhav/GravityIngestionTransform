@@ -1,10 +1,9 @@
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
-import { findAdminById, findKey } from '../db/api-keys.js';
+import { HARBORVIEW } from '../bootstrap.js';
 import { getStatus, type RunSummary, type Status } from '../db/status.js';
-import { CLEAR_COOKIE, readSession, sessionCookie } from './session.js';
 
-/** Some values, such as gap codes, come from the source files, so escape everything. */
+/** Everything shown should be a count or one of our own codes; escape it all anyway. */
 const esc = (value: unknown) =>
   String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -44,70 +43,39 @@ function runTable(title: string, run: RunSummary | null): string {
   });
 }
 
+/** Gap codes are free text from the vendor, and anyone can read this page. */
+function knownGaps(gaps: Record<string, number>): Record<string, number> {
+  const { CBP = 0, 'BCS-E': bcs = 0, ...rest } = gaps;
+  const other = Object.values(rest).reduce((sum, n) => sum + n, 0);
+  return { CBP, 'BCS-E': bcs, ...(other > 0 && { Other: other }) };
+}
+
 const statusPage = (tenantId: string, s: Status) =>
   page(`<h1>Ingest status: ${esc(tenantId)}</h1>
-<form method="post" action="/admin/logout"><button>Sign out</button></form>
 ${runTable('Last attempt', s.last_attempt)}
 ${runTable('Last success', s.last_success)}
 ${table('Members', { Total: s.members.total, Contactable: s.members.contactable, 'Not contactable': s.members.not_contactable })}
 ${table('Not contactable, by reason (a member can have several)', s.members.blocked_by_reason)}
-${table('Open gaps', s.open_gaps)}
+${table('Open gaps', knownGaps(s.open_gaps))}
 ${table('Claims', { Total: s.claims.total, 'No matching member yet': s.claims.unmatched })}
 ${table('Rejected member rows, by reason', s.rejected_rows.by_reason.member)}
 ${table('Rejected claim rows, by reason', s.rejected_rows.by_reason.claim)}
 ${table('Data warnings', s.data_warnings)}`);
 
-const loginPage = (message = '') =>
-  page(`<h1>Ingest status</h1>
-${message && `<p role="alert">${esc(message)}</p>`}
-<form method="post" action="/admin/login">
-  <label>Admin key <input type="password" name="key" required autocomplete="off"></label>
-  <button>Sign in</button>
-</form>`);
-
-const html = (reply: FastifyReply, status: number, body: string) =>
-  reply.code(status).type('text/html; charset=utf-8').send(body);
-
-export function adminPageRoutes(
-  app: FastifyInstance,
-  pool: pg.Pool,
-  secret: string,
-  now: () => Date,
-): void {
-  app.addContentTypeParser(
-    'application/x-www-form-urlencoded',
-    { parseAs: 'string' },
-    (_req, body, done) => done(null, new URLSearchParams(body as string)),
-  );
-  app.addHook('onRequest', async (_req, reply) => {
-    reply.headers({
-      'content-security-policy':
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-      'x-content-type-options': 'nosniff',
-    });
+/**
+ * Open to anyone with the URL, by decision: it shows Harborview's counts and reason
+ * codes, never a member. Everything that returns or changes data needs a key.
+ */
+export function adminPageRoutes(app: FastifyInstance, pool: pg.Pool): void {
+  app.get('/admin', async (_req, reply) => {
+    const status = await getStatus(HARBORVIEW, pool);
+    return reply
+      .headers({
+        'content-security-policy':
+          "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+        'x-content-type-options': 'nosniff',
+      })
+      .type('text/html; charset=utf-8')
+      .send(statusPage(HARBORVIEW, status));
   });
-
-  app.get('/admin', async (req, reply) => {
-    const keyId = readSession(req.headers.cookie, secret, now());
-    // Checked on every request, so retiring a key ends its sessions at once.
-    req.auth = keyId ? await findAdminById(pool, keyId) : null;
-    if (!req.auth) return html(reply, 401, loginPage());
-
-    const status = await getStatus(req.auth.tenantId, pool);
-    // Each visit starts a new 15 minutes: the timeout is for inactivity.
-    reply.header('set-cookie', sessionCookie(req.auth.keyId, secret, now()));
-    return html(reply, 200, statusPage(req.auth.tenantId, status));
-  });
-
-  app.post('/admin/login', async (req, reply) => {
-    const key = req.body instanceof URLSearchParams ? req.body.get('key')?.trim() : null;
-    const auth = key ? await findKey(pool, key) : null;
-    if (auth?.role !== 'admin') return html(reply, 401, loginPage('That is not a valid admin key.'));
-    req.auth = auth;
-    return reply.header('set-cookie', sessionCookie(auth.keyId, secret, now())).redirect('/admin', 303);
-  });
-
-  app.post('/admin/logout', async (_req, reply) =>
-    reply.header('set-cookie', CLEAR_COOKIE).redirect('/admin', 303),
-  );
 }

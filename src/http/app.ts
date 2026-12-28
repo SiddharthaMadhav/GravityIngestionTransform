@@ -12,10 +12,9 @@ export interface AppDeps {
   pool: pg.Pool;
   logger: Logger;
   now?: () => Date;
-  sessionSecret?: string | undefined; // without it there is no admin page
 }
 
-export function buildApp({ pool, logger, now = () => new Date(), sessionSecret }: AppDeps): FastifyInstance {
+export function buildApp({ pool, logger, now = () => new Date() }: AppDeps): FastifyInstance {
   const app = Fastify({
     loggerInstance: logger as FastifyBaseLogger,
     // Fastify's own request log prints the raw URL. The hook below replaces it.
@@ -51,8 +50,6 @@ export function buildApp({ pool, logger, now = () => new Date(), sessionSecret }
   // Each register() is its own scope, so its role check covers only its own routes.
   app.register(async (scope) => memberRoutes(scope, pool));
   app.register(async (scope) => adminRoutes(scope, pool, now));
-  if (sessionSecret) {
-    app.register(async (scope) => adminPageRoutes(scope, pool, sessionSecret, now));
-  }
+  adminPageRoutes(app, pool);
   return app;
 }

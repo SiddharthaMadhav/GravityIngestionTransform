@@ -7,8 +7,8 @@ Two quality measures are tracked: BCS-E (breast cancer screening) and CBP (blood
 control). An open gap is a measure the member has not met yet. How this would grow to 5M
 records per tenant is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-**Live:** https://api-production-51003cce.up.railway.app (`/healthz` and `/readyz` are open;
-everything else needs a key, which is not in this repo)
+**Live:** https://api-production-51003cce.up.railway.app. The [status page](https://api-production-51003cce.up.railway.app/admin),
+`/healthz` and `/readyz` are open. Everything else needs a key, which is not in this repo.
 
 ## Run locally
 
@@ -16,7 +16,7 @@ Needs Node.js 22+ and Docker.
 
 ```sh
 npm ci
-cp .env.example .env            # then fill in the API keys and SESSION_SECRET
+cp .env.example .env            # then fill in the three API keys
 docker compose up -d --wait db   # Postgres on localhost:5433
 npm run dev
 ```
@@ -48,9 +48,8 @@ curl -H "$ADMIN" localhost:3000/v1/admin/status
 Search accepts `care_manager_id`, `gap`, `risk_level`, `contactable`, `limit` (100 at most) and
 `cursor`. An unknown query parameter is refused, so member details cannot end up in a URL unnoticed.
 
-The same status is a plain page at `/admin`: sign in with the admin key. The session ends after
-15 minutes without activity, because workstations are shared. This covers only our admin page;
-sessions for care managers belong to the app that calls this API.
+Harborview's status is also a plain page at `/admin`, open to anyone with the URL. It shows counts
+and reason codes, never a member. Sessions for care managers belong to the app that calls this API.
 
 ## Run everything in Docker
 
@@ -74,7 +73,7 @@ Set `TEST_DATABASE_URL` to use a different server; its user must be able to crea
 
 1. Create a project with a Postgres service and a service from this repo. Railway builds the `Dockerfile`.
 2. On the app service, set `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, `SEED_ON_START` to `true`,
-   the three API keys and `SESSION_SECRET`. Railway sets `PORT`.
+   and the three API keys. Railway sets `PORT`.
 3. Set the health check path to `/readyz`.
 
 The live service is deployed from a local checkout with `railway up --service api`, so a push to
@@ -113,22 +112,43 @@ service date and a later `received_date` replaces the first one, and the gaps ar
 
 My stage 1 note ranked by gaps and then recency. I added risk after seeing `risk_level` in the data.
 
+## Replay is safe
+
+Loading the same files again changes no member, claim, gap or rejected row. Only the run history grows.
+
+**How it is guaranteed**
+
+- **Every row has a natural key.** A member version is keyed by tenant, source, `mbr_id`, snapshot
+  date and a hash of its content with sorted keys. A claim is keyed by tenant, `mbr_id`, code and
+  service date. A rejected row is keyed by its hash. The database refuses a second copy.
+- **Golden records are derived.** They are worked out from everything stored, not adjusted step by
+  step, so the same inputs give the same result in any order.
+- **One transaction per ingest, one ingest at a time per tenant.** A failure leaves nothing half
+  done, and two ingests cannot interleave. Retrying is always safe.
+
+**How it is tested,** against a real Postgres
+
+- The supplied files are ingested twice, and every stored row is compared before and after.
+- Versions and claims arrive in different orders and give the same result.
+- An old export is replayed after a claim closed a gap, and the gap stays closed.
+- Three ingests of the same data run at once and store it once.
+- A forced failure leaves the data unchanged, and the retry succeeds.
+- On the live URL, two more ingests left every count unchanged.
+
 ## Data issues found
 
-- 112 members with 112 unique IDs and no duplicates, so merge conflicts are tested with our own fixtures.
-- Claims have no ID, so the key is member, code and service date.
-- Of the 8 claims, 4 close a CBP gap and 4 are informational. The 4 closing claims are dated after
-  the 2026-12-21 snapshot, so the export still shows those gaps as open.
-- 8 members have opted out, and 6 of them still have `phone` or `sms` set to true.
-- 19 members have no `last_contact_at`. 23 timestamps use a -05:00 or -06:00 offset, so comparing
-  them as text would be wrong.
-- 2 members were last contacted after the snapshot date: SYN-M-751865 and SYN-M-756003. They are
-  kept, with a warning.
-- 5 phones are unusable: SYN-M-539863, SYN-M-841450, SYN-M-785221, SYN-M-782887 and SYN-M-461669.
-- 19 members have `wrong_number` as their last outcome.
-- 32 phone numbers are shared by more than one member, and 4 pairs share a full name. Neither
-  means they are the same person.
-- Nobody in the files is deceased, so that rule is tested with fixtures.
+| Issue | What it means for an agent |
+|---|---|
+| 8 members have opted out, but 6 of them still have `phone` or `sms` set to true. | An agent reading only the channel flags would contact someone who said no. We return `contactable: false`, no phone and no channels, and leave them off priority lists. |
+| 4 claims close a CBP gap after the 2026-12-21 snapshot, so the export still shows those gaps as open. The other 4 claims are informational. | Without the claims, agents would chase care already given. 3 members leave the priority lists, and SYN-M-055671 keeps only BCS-E. |
+| 5 phones are unusable: SYN-M-539863, SYN-M-841450, SYN-M-785221, SYN-M-782887, SYN-M-461669. | The member stays on the list with `phone_status: invalid` and no number, so the agent knows to find a new one. |
+| 19 members have `wrong_number` as their last outcome. | The number is returned as `suspect`. The agent should check who answers before discussing health. |
+| 32 phone numbers are shared by more than one member, and 4 pairs share a full name. | We never match on either, so two people's records are not mixed. An agent must still confirm who they are speaking to. |
+| 19 members have no `last_contact_at`. | They count as never contacted, so they come first among members with equal gaps and risk. |
+| 23 timestamps use a -05:00 or -06:00 offset. | Compared as text, the wrong version could win or the waiting order could be wrong. We compare instants and return UTC. |
+| 2 members were last contacted after the snapshot date: SYN-M-751865 and SYN-M-756003. | They are kept, with a value in `data_warnings`. The agent should treat that date with care. |
+| Claims have no ID. | Two claims for the same member, code and day count as one, and the later `received_date` wins. |
+| There are no duplicate members and nobody is deceased. | Nothing changes for agents today. Those rules are tested only with our own fixtures. |
 
 ## Assumptions
 
@@ -173,9 +193,10 @@ My stage 1 note ranked by gaps and then recency. I added risk after seeing `risk
 - **Search pages by `member_ref`.** The cursor is in the URL, so it must not contain `mbr_id`.
 - **Keys come from the environment.** At startup the stored hashes are made to match it, so
   changing a variable retires the old key.
-- **Admin sessions hold no secret.** The cookie is a signed key ID and expiry time. The key is
-  checked again on every visit, so retiring it ends its sessions. Signing out clears the cookie
-  in that browser; a copy taken earlier would still work until its 15 minutes are up.
+- **The status page is open on purpose.** It has no sign-in, so it holds nothing about a member:
+  gap codes are vendor text, so any code except CBP and BCS-E is only counted as "Other". The cost
+  is that anyone can see how many members there are and whether ingests succeed. Loading data and
+  the JSON status still need the admin key. For real patient data, put the page behind a login.
 - **Logs are safe by default.** Errors are logged by type, code and stack frames, never by
   message, because Postgres quotes member data in its messages.
 - **The bundled files belong to Harborview.** An admin of another tenant cannot load them.

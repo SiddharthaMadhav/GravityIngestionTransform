@@ -8,8 +8,7 @@ import { createLogger } from './logger.js';
 const logger = createLogger();
 const config = loadConfig(process.env);
 const pool = createPool(config.DATABASE_URL, logger);
-const app = buildApp({ pool, logger, sessionSecret: config.SESSION_SECRET });
-if (!config.SESSION_SECRET) logger.warn('SESSION_SECRET is not set, so /admin is off');
+const app = buildApp({ pool, logger });
 
 let stopping = false;
 async function stop(exitCode: number): Promise<void> {

@@ -32,7 +32,7 @@ beforeAll(async () => {
     now: () => NOW,
     keys: [{ tenantId: HARBORVIEW, role: 'admin', key: ADMIN }],
   });
-  app = buildApp({ pool: db.pool, logger, now: () => NOW, sessionSecret: 's'.repeat(40) });
+  app = buildApp({ pool: db.pool, logger, now: () => NOW });
 });
 afterAll(async () => {
   await app.close();
@@ -76,7 +76,7 @@ test('no name, phone or mbr_id reaches the logs', async () => {
   expect(await call('GET', `/members/${person.last_name}/${id}`)).toBe(404);
   expect(await call('GET', `/v1/members/${id}%zz`)).toBe(400);
   expect(await call('GET', '/v1/members?limit=1', undefined, { authorization: `Bearer ${id}`, 'x-request-id': id })).toBe(401);
-  expect(await call('POST', '/admin/login', `key=${id}`, { 'content-type': 'application/x-www-form-urlencoded' })).toBe(401);
+  expect(await call('GET', `/admin?q=${id}`)).toBe(200);
 
   // Database failures: Postgres puts the whole failing row in the error detail
   await db.pool.query(`ALTER TABLE golden_members ADD CONSTRAINT boom CHECK (sex <> 'boom')`);

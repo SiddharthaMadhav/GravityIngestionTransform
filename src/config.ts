@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
-// Unset and empty both mean "none". Short values are refused: the hashing and signing
-// used here are safe only when the secret is long and random.
-const secret = z.preprocess((v) => (v === '' ? undefined : v), z.string().min(32).optional());
+// Unset and empty both mean "none". Short keys are refused: they are stored
+// as a fast hash, which is safe only when the key is long and random.
+const apiKey = z.preprocess((v) => (v === '' ? undefined : v), z.string().min(32).optional());
 
 const schema = z.object({
   DATABASE_URL: z.string().min(1),
@@ -11,10 +11,9 @@ const schema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
-  HARBORVIEW_AGENT_KEY: secret,
-  HARBORVIEW_ADMIN_KEY: secret,
-  TENANT2_AGENT_KEY: secret,
-  SESSION_SECRET: secret,
+  HARBORVIEW_AGENT_KEY: apiKey,
+  HARBORVIEW_ADMIN_KEY: apiKey,
+  TENANT2_AGENT_KEY: apiKey,
 });
 
 export type Config = z.infer<typeof schema>;

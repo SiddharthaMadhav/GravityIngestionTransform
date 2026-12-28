@@ -24,7 +24,7 @@ Context: MSSP ACO, two quality measures: BCS-E (breast cancer screening) and CBP
 - Multi-stage Dockerfile, non-root user, listens on `0.0.0.0:$PORT`
 - Hosted on Railway (app + Postgres)
 
-Environment: `DATABASE_URL`, `PORT`, `SESSION_SECRET`, `HARBORVIEW_AGENT_KEY`, `HARBORVIEW_ADMIN_KEY`, `TENANT2_AGENT_KEY`, `SEED_ON_START`
+Environment: `DATABASE_URL`, `PORT`, `HARBORVIEW_AGENT_KEY`, `HARBORVIEW_ADMIN_KEY`, `TENANT2_AGENT_KEY`, `SEED_ON_START`
 
 ## Layout
 
@@ -142,7 +142,7 @@ Why: one call can close two gaps, then the highest clinical risk, then whoever h
 - No PHI in URLs. Each member has a random UUID `member_ref`, unrelated to `mbr_id`. Lookup by `mbr_id` uses a POST body.
 - No PHI in logs. Log the route template, never the raw URL. Never log bodies, names, `mbr_id`, phones, validation input values, or Postgres error `detail`. Include request ID, tenant ID, status, duration and counts.
 - Audit table: who (key ID), tenant, `member_ref`, action, request ID, time. Write one row for every member returned by any endpoint.
-- Admin page session: signed HttpOnly, Secure, SameSite=Strict cookie with a 15-minute inactivity timeout, because workstations are shared. End-user sessions for care managers belong to the calling app; say so in the README.
+- The `/admin` page is open, with no sign-in (owner's decision). It shows counts and reason codes only, never member data or vendor free text. Ingest and the JSON status still need the admin key. End-user sessions for care managers belong to the calling app; say so in the README.
 - Send `Cache-Control: no-store` on all member responses.
 
 ## API
@@ -158,7 +158,7 @@ Why: one call can close two gaps, then the highest clinical risk, then whoever h
 | GET | `/v1/care-managers` | agent | IDs, display names, worklist counts |
 | GET | `/v1/care-managers/:id/priorities` | agent | ranked list with limit |
 | GET | `/v1/admin/status` | admin | JSON counts, last attempt and last success, rejected rows by reason |
-| GET | `/admin` | admin session | the same status as a plain HTML page |
+| GET | `/admin` | none | Harborview's status as a plain HTML page, counts only |
 
 - Admin can also call agent routes.
 - `care_manager_id` is an ASCII slug, for example `Engström K.` becomes `engstrom-k`. Normalise names to NFC first.
