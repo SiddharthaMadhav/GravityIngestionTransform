@@ -3,8 +3,9 @@
 Merges Atlasyn Health member exports and recent claims into one golden record per
 member, and serves those records to care-management agents. All data is synthetic.
 
-**Status:** milestone 5 of 6. The API and the admin page are in place. The full
-documentation and the deployment are still to come.
+Two quality measures are tracked: BCS-E (breast cancer screening) and CBP (blood-pressure
+control). An open gap is a measure the member has not met yet. How this would grow to 5M
+records per tenant is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Run locally
 
@@ -75,10 +76,64 @@ Set `TEST_DATABASE_URL` to use a different server; its user must be able to crea
 
 Migrations run at startup under an advisory lock, so there is no separate release step.
 
+## Rules
+
+**Identity.** A member is `(tenant_id, mbr_id)`. Names, phones and birth years are never matched.
+
+**Merge.** The version with the newest `last_contact_at` wins as a whole record, compared as a
+UTC instant; never contacted counts as oldest. Ties go to the later `snapshot_date`, then the
+higher content hash. Every version is stored and the winner is picked from all of them, so
+arrival order never matters.
+
+**Suppression.** An opt-out or a `deceased_date` in any version, even an older or rejected one,
+is permanent. Clearing one is a manual compliance action and is not part of v1.
+
+**Contact.** Every member returned has `contactable` and `contact_block_reasons`. A blocked
+member is returned without a phone or channels. A bad phone or a `wrong_number` outcome does
+not block a member; it shows in `phone_status`.
+
+**Gaps.** Open gaps are the winner's `open_gaps` minus those closed by a claim. A claim closes a
+gap when its note is `closes_gap`, the code matches, and the service date is in the same
+calendar year as the winner's snapshot. Claims are kept, so an old export cannot reopen a gap.
+The feed has no way to say a claim was reversed. A corrected claim with the same code and
+service date and a later `received_date` replaces the first one, and the gaps are worked out again.
+
+**Priority.** Contactable members with an open gap, sorted by:
+
+1. most open gaps, because one call can close two
+2. highest risk level
+3. longest since the last contact, never contacted first
+4. `mbr_id`, for a stable order
+
+My stage 1 note ranked by gaps and then recency. I added risk after seeing `risk_level` in the data.
+
+## Data issues found
+
+- 112 members with 112 unique IDs and no duplicates, so merge conflicts are tested with our own fixtures.
+- Claims have no ID, so the key is member, code and service date.
+- Of the 8 claims, 4 close a CBP gap and 4 are informational. The 4 closing claims are dated after
+  the 2026-12-21 snapshot, so the export still shows those gaps as open.
+- 8 members have opted out, and 6 of them still have `phone` or `sms` set to true.
+- 19 members have no `last_contact_at`. 23 timestamps use a -05:00 or -06:00 offset, so comparing
+  them as text would be wrong.
+- 2 members were last contacted after the snapshot date: SYN-M-751865 and SYN-M-756003. They are
+  kept, with a warning.
+- 5 phones are unusable: SYN-M-539863, SYN-M-841450, SYN-M-785221, SYN-M-782887 and SYN-M-461669.
+- 19 members have `wrong_number` as their last outcome.
+- 32 phone numbers are shared by more than one member, and 4 pairs share a full name. Neither
+  means they are the same person.
+- Nobody in the files is deceased, so that rule is tested with fixtures.
+
 ## Assumptions
 
 | Assumption | Who confirms |
 |---|---|
+| The newest `last_contact_at` wins the merge. | Decided by Daniel Thorne |
+| Merge ties go to the later `snapshot_date`, then the higher content hash. This is our own choice. | Daniel Thorne |
+| Opt-out and deceased are permanent once seen in any version. | Rule owned by Nadia Thorne (compliance) |
+| A valid `closes_gap` claim closes the gap by itself. The risk: CBP really depends on a controlled reading, which this feed does not contain. | To be confirmed |
+| A claim counts for the calendar year of the winner's snapshot. | To be confirmed |
+| A `last_contact_at` more than 24 hours in the future is an error, and the row is rejected, because it would win every merge. | To be confirmed |
 | `do_not_contact` values `true`, `"true"`, `"yes"`, `"y"`, `"1"` and `1` (text trimmed, any case) are all opt-outs, and are permanent once seen. Only boolean `false` means no opt-out. Anything else, including `"false"` as text, is consent unknown: the member is not contactable, but a later clear answer can change that. Every value that is not a real boolean adds a data-quality warning. | Nadia Thorne (compliance) |
 | A missing `phone` or `sms` preference counts as not permitted. If neither channel is permitted, the member is blocked with `no_permitted_channel`. | To be confirmed |
 | Phone numbers are US numbers. Valid ones are returned as `+13035550101`; a number from any other country would be marked `invalid`. | To be confirmed |
@@ -87,6 +142,18 @@ Migrations run at startup under an advisory lock, so there is no separate releas
 | A claim whose `note` is neither `closes_gap` nor `informational` is rejected, so a misspelling shows up in the rejected counts instead of quietly leaving a gap open. | To be confirmed |
 | `open_gaps` containing anything but text, a claim with no `code`, and text Postgres cannot store are also rejected. | To be confirmed |
 | An opt-out or death in a rejected row is kept even if we have no record of that member yet, and applies when they arrive. | Nadia Thorne (compliance) |
+
+## Why these technologies
+
+- **PostgreSQL with plain SQL:** an ingest must store versions, opt-outs, claims and golden
+  records together or not at all, and one transaction does that. JSONB keeps each source row as
+  it arrived. Without an ORM, the queries can be read as they run.
+- **API keys, stored as SHA-256 hashes:** the callers are programs, not people, so there is no
+  login flow to support. The key decides the tenant and the role, so a request cannot ask for
+  another tenant.
+- **Fastify with TypeScript:** small, with hooks that apply auth, `no-store` and safe logging
+  to every route in one place. `zod` checks input and `pino` writes JSON logs.
+- **Railway:** runs the Dockerfile next to a managed Postgres with little setup.
 
 ## Design notes
 
@@ -114,3 +181,9 @@ Migrations run at startup under an advisory lock, so there is no separate releas
 - **Call outcomes are not captured in v1.** The worklist reflects a call only after a later
   export includes it. The next step would be a separate, append-only outcomes table that
   affects priority but not the merge winner.
+- **No live vendor client.** The API address in `metadata.json` is fictional, so we ingest the files.
+- **Clearing an opt-out** has no endpoint. It is a manual compliance action.
+- **No metrics endpoint** and no history of past merge winners. The status page has the counts, and
+  every version is stored.
+- **No load test.** The target is a p95 member lookup under 200 ms at 5M records per tenant. The
+  lookup uses the primary key, but the target has not been measured.
