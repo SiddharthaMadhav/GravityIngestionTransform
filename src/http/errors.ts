@@ -20,6 +20,7 @@ export function handleError(err: FastifyError | HttpError, req: FastifyRequest, 
   // Errors raised by Fastify itself (bad JSON, body too large, bad URL). Their
   // messages can quote the input, so the client gets fixed text.
   const status = err.statusCode ?? 500;
+  if (status === 413) return send(req, reply, 413, 'payload_too_large', 'The request body is too large.');
   if (status >= 400 && status < 500) {
     return send(req, reply, status, 'bad_request', 'The request could not be processed.');
   }

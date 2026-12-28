@@ -21,6 +21,10 @@ services:
       DATABASE_URL: postgres://harborview:harborview@db:5432/harborview
       PORT: "3000"
       SEED_ON_START: "true"
+      # Compose reads these from .env.
+      HARBORVIEW_AGENT_KEY: ${HARBORVIEW_AGENT_KEY:-}
+      HARBORVIEW_ADMIN_KEY: ${HARBORVIEW_ADMIN_KEY:-}
+      TENANT2_AGENT_KEY: ${TENANT2_AGENT_KEY:-}
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:

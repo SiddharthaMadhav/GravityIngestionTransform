@@ -3,8 +3,8 @@
 Merges Atlasyn Health member exports and recent claims into one golden record per
 member, and serves those records to care-management agents. All data is synthetic.
 
-**Status:** milestone 3 of 6. The supplied files are validated, stored and merged into
-golden records at startup. There is no API to read them yet.
+**Status:** milestone 4 of 6. The API is in place. The admin page and the full
+documentation are still to come.
 
 ## Run locally
 
@@ -12,7 +12,7 @@ Needs Node.js 22+ and Docker.
 
 ```sh
 npm ci
-cp .env.example .env
+cp .env.example .env            # then fill in the three API keys
 docker compose up -d --wait db   # Postgres on localhost:5433
 npm run dev
 ```
@@ -21,6 +21,28 @@ npm run dev
 curl localhost:3000/healthz   # {"status":"ok"}: the process is up
 curl localhost:3000/readyz    # {"status":"ready"}: database reachable, migrations applied
 ```
+
+## Use the API
+
+Send a key as a bearer token. The tenant comes only from the key.
+
+```sh
+AGENT="Authorization: Bearer $HARBORVIEW_AGENT_KEY"
+ADMIN="Authorization: Bearer $HARBORVIEW_ADMIN_KEY"
+JSON="Content-Type: application/json"
+
+curl -H "$AGENT" -H "$JSON" -d '{"mbr_id":"SYN-M-864289"}' localhost:3000/v1/members/lookup
+curl -H "$AGENT" localhost:3000/v1/members/<member_ref>
+curl -H "$AGENT" 'localhost:3000/v1/members?care_manager_id=alvarez-r&gap=CBP&contactable=true&limit=10'
+curl -H "$AGENT" localhost:3000/v1/care-managers
+curl -H "$AGENT" 'localhost:3000/v1/care-managers/alvarez-r/priorities?limit=5'
+
+curl -H "$ADMIN" -H "$JSON" -d '{"source":"bundled"}' localhost:3000/v1/ingest
+curl -H "$ADMIN" localhost:3000/v1/admin/status
+```
+
+Search accepts `care_manager_id`, `gap`, `risk_level`, `contactable`, `limit` (100 at most) and
+`cursor`. An unknown query parameter is refused, so member details cannot end up in a URL unnoticed.
 
 ## Run everything in Docker
 
@@ -43,7 +65,8 @@ Set `TEST_DATABASE_URL` to use a different server; its user must be able to crea
 ## Deploy (Railway)
 
 1. Create a project with a Postgres service and a service from this repo. Railway builds the `Dockerfile`.
-2. On the app service, set `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`. Railway sets `PORT`.
+2. On the app service, set `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, `SEED_ON_START` to `true`,
+   and the three API keys. Railway sets `PORT`.
 3. Set the health check path to `/readyz`.
 
 Migrations run at startup under an advisory lock, so there is no separate release step.
@@ -68,6 +91,12 @@ Migrations run at startup under an advisory lock, so there is no separate releas
 - **Failed ingests are recorded.** A run is saved as `running` before its data transaction
   and closed as `succeeded` or `failed` afterwards. A failure rolls back all data and stores
   only an error code. A run left `running` by a crash does not block later ones.
+- **Members are audited before they are sent.** Every member in a response gets an audit row
+  first. If that write fails, the request fails and no member data leaves.
+- **Search pages by `member_ref`.** The cursor is in the URL, so it must not contain `mbr_id`.
+- **Keys come from the environment.** At startup the stored hashes are made to match it, so
+  changing a variable retires the old key.
+- **The bundled files belong to Harborview.** An admin of another tenant cannot load them.
 - **Links survive a rebuild.** `member_ref` lives in its own table, so `golden_members` can be
   emptied and rebuilt from the stored versions, suppressions and claims.
 

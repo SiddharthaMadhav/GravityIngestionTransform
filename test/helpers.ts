@@ -36,5 +36,14 @@ export function captureLogs() {
       done();
     },
   });
-  return { stream, text: () => lines.join('') };
+  const text = () => lines.join('');
+  return {
+    stream,
+    text,
+    /** Without random IDs and times, whose digits can look like part of a phone number. */
+    textWithoutIds: () =>
+      text()
+        .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '<uuid>')
+        .replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, '<time>'),
+  };
 }
