@@ -6,10 +6,14 @@ import type { IngestResult } from '../ingest/ingest.js';
 // each function is a single statement however many rows there are.
 
 export interface VersionRow {
+  source: string;
+  schema_version: '1' | '2';
   mbr_id: string;
   snapshot_date: string;
   content_hash: string;
   last_contact_at: Date | null;
+  source_updated_at: Date | null;
+  exported_at: Date | null;
   warnings: string[];
   raw: unknown;
 }
@@ -31,6 +35,7 @@ export interface ClaimRow {
 }
 
 export interface RejectedRow {
+  source: string;
   kind: 'member' | 'claim';
   content_hash: string;
   reasons: string[];
@@ -40,6 +45,8 @@ export interface RejectedRow {
 
 export interface StoredVersion {
   source: string;
+  schema_version: '1' | '2';
+  exported_at: Date | null;
   mbr_id: string;
   snapshot_date: string;
   content_hash: string;
@@ -54,24 +61,33 @@ export async function lockTenant(tenantId: string, client: pg.PoolClient): Promi
   await client.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [INGEST_LOCK, tenantId]);
 }
 
-/** Returns how many versions were new. */
+/**
+ * Returns how many versions were new. When v2 sends an unchanged row again on the same
+ * day, only exported_at moves, to the latest, so that arrival order cannot matter.
+ */
 export async function insertVersions(
   tenantId: string,
   client: pg.PoolClient,
-  source: string,
   runId: string,
   rows: readonly VersionRow[],
 ): Promise<number> {
-  const res = await client.query(
-    `INSERT INTO member_versions
-       (tenant_id, source, mbr_id, snapshot_date, content_hash, last_contact_at, warnings, raw, first_run_id)
-     SELECT $1, $2, r.mbr_id, r.snapshot_date, r.content_hash, r.last_contact_at, r.warnings, r.raw, $3
-     FROM jsonb_to_recordset($4::jsonb) AS r(
-       mbr_id text, snapshot_date date, content_hash text, last_contact_at timestamptz, warnings text[], raw jsonb)
-     ON CONFLICT DO NOTHING`,
-    [tenantId, source, runId, JSON.stringify(rows)],
+  const res = await client.query<{ inserted: boolean }>(
+    `INSERT INTO member_versions AS v
+       (tenant_id, source, schema_version, mbr_id, snapshot_date, content_hash, last_contact_at,
+        source_updated_at, exported_at, warnings, raw, first_run_id)
+     SELECT $1, r.source, r.schema_version, r.mbr_id, r.snapshot_date, r.content_hash, r.last_contact_at,
+            r.source_updated_at, r.exported_at, r.warnings, r.raw, $2
+     FROM jsonb_to_recordset($3::jsonb) AS r(
+       source text, schema_version text, mbr_id text, snapshot_date date, content_hash text,
+       last_contact_at timestamptz, source_updated_at timestamptz, exported_at timestamptz,
+       warnings text[], raw jsonb)
+     ON CONFLICT (tenant_id, source, mbr_id, snapshot_date, content_hash)
+       DO UPDATE SET exported_at = excluded.exported_at
+       WHERE excluded.exported_at > v.exported_at -- never true for v1, which has none
+     RETURNING (xmax = 0) AS inserted`,
+    [tenantId, runId, JSON.stringify(rows)],
   );
-  return res.rowCount ?? 0;
+  return res.rows.filter((r) => r.inserted).length;
 }
 
 /** Insert only: an existing suppression is never changed or removed. */
@@ -120,17 +136,16 @@ export async function upsertClaims(
 export async function insertRejected(
   tenantId: string,
   client: pg.PoolClient,
-  source: string,
   runId: string,
   rows: readonly RejectedRow[],
 ): Promise<void> {
   await client.query(
     `INSERT INTO rejected_rows (tenant_id, source, kind, content_hash, reasons, warnings, raw, first_run_id)
-     SELECT $1, $2, r.kind, r.content_hash, r.reasons, r.warnings, r.raw, $3
-     FROM jsonb_to_recordset($4::jsonb) AS r(
-       kind text, content_hash text, reasons text[], warnings text[], raw text)
+     SELECT $1, r.source, r.kind, r.content_hash, r.reasons, r.warnings, r.raw, $2
+     FROM jsonb_to_recordset($3::jsonb) AS r(
+       source text, kind text, content_hash text, reasons text[], warnings text[], raw text)
      ON CONFLICT DO NOTHING`,
-    [tenantId, source, runId, JSON.stringify(rows)],
+    [tenantId, runId, JSON.stringify(rows)],
   );
 }
 
@@ -211,7 +226,7 @@ export async function loadVersions(
   mbrIds: readonly string[],
 ): Promise<Map<string, StoredVersion[]>> {
   const { rows } = await client.query<StoredVersion>(
-    `SELECT source, mbr_id, snapshot_date::text, content_hash, warnings, raw
+    `SELECT source, schema_version, exported_at, mbr_id, snapshot_date::text, content_hash, warnings, raw
      FROM member_versions WHERE tenant_id = $1 AND mbr_id = ANY($2)`,
     [tenantId, mbrIds],
   );

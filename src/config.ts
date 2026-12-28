@@ -4,13 +4,17 @@ import { z } from 'zod';
 // as a fast hash, which is safe only when the key is long and random.
 const apiKey = z.preprocess((v) => (v === '' ? undefined : v), z.string().min(32).optional());
 
+const flag = (fallback: 'true' | 'false') =>
+  z
+    .enum(['true', 'false'])
+    .default(fallback)
+    .transform((v) => v === 'true');
+
 const schema = z.object({
   DATABASE_URL: z.string().min(1),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-  SEED_ON_START: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((v) => v === 'true'),
+  SEED_ON_START: flag('false'),
+  INGEST_V1_ENABLED: flag('true'),
   HARBORVIEW_AGENT_KEY: apiKey,
   HARBORVIEW_ADMIN_KEY: apiKey,
   TENANT2_AGENT_KEY: apiKey,

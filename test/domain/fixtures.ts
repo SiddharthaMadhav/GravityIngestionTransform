@@ -4,6 +4,9 @@ export const NOT_SUPPRESSED: Suppression = { doNotContact: false, deceased: fals
 
 export function version(over: Partial<MemberVersion> = {}): MemberVersion {
   return {
+    schemaVersion: '1',
+    sourceUpdatedAt: null,
+    exportedAt: null,
     mbrId: 'SYN-M-000001',
     snapshotDate: '2026-12-21',
     contentHash: 'aa',

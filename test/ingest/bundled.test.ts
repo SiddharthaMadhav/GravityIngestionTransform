@@ -23,21 +23,23 @@ afterAll(() => db.drop());
 const count = async (table: string, tenant = HARBORVIEW) =>
   (await db.pool.query(`SELECT count(*)::int AS n FROM ${table} WHERE tenant_id = $1`, [tenant])).rows[0].n;
 
-test('112 members, 8 claims, no rejected rows', async () => {
-  expect(members).toHaveLength(112);
+test('114 members, 8 claims, no rejected rows', async () => {
+  expect(members).toHaveLength(114);
   expect(await count('claims')).toBe(8);
   expect(await count('rejected_rows')).toBe(0);
 });
 
-test('8 members are not contactable', async () => {
-  expect(members.filter((m) => !m.contactable)).toHaveLength(8);
-  expect(await count('suppressions')).toBe(8);
+test('10 members are not contactable', async () => {
+  expect(members.filter((m) => !m.contactable)).toHaveLength(10);
+  expect(await count('suppressions')).toBe(10);
+  const blocked = members.filter((m) => !m.contactable).map((m) => m.mbr_id);
+  expect(blocked).toEqual(expect.arrayContaining(['SYN-M-028424', 'SYN-M-900102']));
 });
 
-test('effective open gaps: CBP 96, BCS-E 25', () => {
+test('effective open gaps: CBP 98, BCS-E 27', () => {
   const open = members.flatMap((m) => m.open_gaps);
-  expect(open.filter((g) => g === 'CBP')).toHaveLength(96);
-  expect(open.filter((g) => g === 'BCS-E')).toHaveLength(25);
+  expect(open.filter((g) => g === 'CBP')).toHaveLength(98);
+  expect(open.filter((g) => g === 'BCS-E')).toHaveLength(27);
 });
 
 test('members changed by a closing claim', () => {
@@ -48,25 +50,33 @@ test('members changed by a closing claim', () => {
   expect(gapsOf('SYN-M-055671')).toEqual(['BCS-E']);
 });
 
-test('the five unusable phones and the two contacts dated after the snapshot', () => {
+// v1 has a fifth unusable phone, SYN-M-461669, which v2 replaces with a good one.
+test('the unusable phones, contacts dated after the snapshot, and name mismatches', () => {
   const ids = (rows: any[]) => rows.map((m) => m.mbr_id).sort();
   expect(ids(members.filter((m) => m.phone_status === 'invalid'))).toEqual([
-    'SYN-M-461669',
     'SYN-M-539863',
     'SYN-M-782887',
     'SYN-M-785221',
     'SYN-M-841450',
   ]);
-  expect(ids(members.filter((m) => m.warnings.length > 0))).toEqual(['SYN-M-751865', 'SYN-M-756003']);
+  const warned = (code: string) => ids(members.filter((m) => m.warnings.includes(code)));
+  expect(warned('last_contact_after_snapshot')).toEqual(['SYN-M-751865', 'SYN-M-756003']);
+  expect(warned('name_mismatch')).toEqual([
+    'SYN-M-028424',
+    'SYN-M-106156',
+    'SYN-M-372299',
+    'SYN-M-461669',
+    'SYN-M-603099',
+  ]);
 });
 
 test.each([
-  ['alvarez-r', 17, ['SYN-M-864289', 'SYN-M-160053', 'SYN-M-044604']],
-  ['brooks-t', 20, ['SYN-M-381712', 'SYN-M-225340', 'SYN-M-028424']],
+  ['alvarez-r', 16, ['SYN-M-864289', 'SYN-M-160053', 'SYN-M-044604']],
+  ['brooks-t', 19, ['SYN-M-381712', 'SYN-M-372299', 'SYN-M-225340']],
   ['engstrom-k', 16, ['SYN-M-177150', 'SYN-M-422610', 'SYN-M-656460']],
   ['gomez-l', 18, ['SYN-M-989005', 'SYN-M-216327', 'SYN-M-091947']],
-  ['huang-j', 14, ['SYN-M-116515', 'SYN-M-373635', 'SYN-M-342879']],
-  ['jackson-d', 16, ['SYN-M-542664', 'SYN-M-134449', 'SYN-M-996545']],
+  ['huang-j', 15, ['SYN-M-116515', 'SYN-M-373635', 'SYN-M-342879']],
+  ['jackson-d', 17, ['SYN-M-542664', 'SYN-M-134449', 'SYN-M-996545']],
 ])('priority list for %s', (id, size, firstThree) => {
   const candidates = members.map((m) => ({
     mbrId: m.mbr_id,
@@ -85,7 +95,7 @@ test('ingesting the files again changes nothing except the run history', async (
   const before = await snapshot(db.pool);
   const result = await ingest(HARBORVIEW, db.pool, await loadBundled(), { trigger: 'test', now: () => NOW });
   expect(result).toMatchObject({
-    members: { received: 112, inserted: 0, unchanged: 112, rejected: 0 },
+    members: { received: 120, inserted: 0, unchanged: 120, rejected: 0 },
     claims: { received: 8, inserted: 0, updated: 0, unchanged: 8, rejected: 0 },
     golden_records_changed: 0,
   });
@@ -103,9 +113,9 @@ test('emptying and rebuilding golden_members gives identical records and member_
     ).rows;
   const before = await read();
   await db.pool.query('DELETE FROM golden_members');
-  expect(await rebuildGolden(HARBORVIEW, db.pool)).toBe(112);
+  expect(await rebuildGolden(HARBORVIEW, db.pool)).toBe(114);
   expect(await read()).toEqual(before);
-  expect(before).toHaveLength(112);
+  expect(before).toHaveLength(114);
 });
 
 test('the second tenant exists and is empty', async () => {
@@ -114,6 +124,7 @@ test('the second tenant exists and is empty', async () => {
 });
 
 test('the ingest log has counts but no member data', () => {
-  expect(logs.text()).toContain('"received":112');
-  expect(logs.textWithoutIds()).not.toMatch(/SYN-M|555|Gutierrez|Darnell/);
+  expect(logs.text()).toContain('"received":120');
+  expect(logs.textWithoutIds()).not.toMatch(/SYN-M|555|Gutierrez|Darnell|Pellham/);
+  expect(logs.text()).toContain('"name_mismatch":5');
 });

@@ -10,6 +10,9 @@ export interface ContactPrefs {
 
 /** One member row from one export, after validation and field mapping. */
 export interface MemberVersion {
+  schemaVersion: '1' | '2';
+  sourceUpdatedAt: Date | null; // v2 only
+  exportedAt: Date | null; // v2 only
   mbrId: string;
   snapshotDate: string; // YYYY-MM-DD
   contentHash: string; // lowercase hex

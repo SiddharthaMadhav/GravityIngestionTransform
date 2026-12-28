@@ -8,7 +8,7 @@ import { createLogger } from './logger.js';
 const logger = createLogger();
 const config = loadConfig(process.env);
 const pool = createPool(config.DATABASE_URL, logger);
-const app = buildApp({ pool, logger });
+const app = buildApp({ pool, logger, v1Enabled: config.INGEST_V1_ENABLED });
 
 let stopping = false;
 async function stop(exitCode: number): Promise<void> {
@@ -33,6 +33,7 @@ try {
   logger.info({ applied }, 'migrations complete');
   await bootstrap(pool, logger, {
     seed: config.SEED_ON_START,
+    v1Enabled: config.INGEST_V1_ENABLED,
     now: () => new Date(),
     keys: [
       { tenantId: HARBORVIEW, role: 'agent', key: config.HARBORVIEW_AGENT_KEY },

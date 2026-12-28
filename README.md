@@ -67,13 +67,20 @@ npm run typecheck
 npm test
 ```
 
+To check a running service from the outside (needs `curl` and `jq`):
+
+```sh
+set -a; source .env; set +a
+./smoke.sh http://localhost:3000
+```
+
 Set `TEST_DATABASE_URL` to use a different server; its user must be able to create databases.
 
 ## Deploy (Railway)
 
 1. Create a project with a Postgres service and a service from this repo. Railway builds the `Dockerfile`.
 2. On the app service, set `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, `SEED_ON_START` to `true`,
-   and the three API keys. Railway sets `PORT`.
+   and the three API keys. Railway sets `PORT`. `INGEST_V1_ENABLED` is optional and defaults to `true`.
 3. Set the health check path to `/readyz`.
 
 The live service is deployed from a local checkout with `railway up --service api`, so a push to
@@ -81,17 +88,40 @@ GitHub does not redeploy it.
 
 Migrations run at startup under an advisory lock, so there is no separate release step.
 
+## Source schemas
+
+Atlasyn exports come in two schemas, and both are accepted. A page with `schema_version: "2"` is
+v2 ([data/schema_v2.md](data/schema_v2.md)); a page without one is v1. Each has its own mapper in
+`src/ingest`, and both produce the same internal record, so the API does not change.
+
+Atlasyn deprecated v1 on 2026-12-28. Set `INGEST_V1_ENABLED=false` to stop accepting it: posted v1
+pages are refused with `v1_disabled`, and the bundled ingest loads only v2 and the claims. v1 data
+already stored stays in use.
+
 ## Rules
 
 **Identity.** A member is `(tenant_id, mbr_id)`. Names, phones and birth years are never matched.
 
-**Merge.** The version with the newest `last_contact_at` wins as a whole record, compared as a
+**Merge, v1 against v1.** The version with the newest `last_contact_at` wins as a whole record, compared as a
 UTC instant; never contacted counts as oldest. Ties go to the later `snapshot_date`, then the
 higher content hash. Every version is stored and the winner is picked from all of them, so
 arrival order never matters.
 
-**Suppression.** An opt-out or a `deceased_date` in any version, even an older or rejected one,
-is permanent. Clearing one is a manual compliance action and is not part of v1.
+**Merge, v2 against v2.** Newest `source_updated_at`, then latest `exported_at`, then the higher
+content hash.
+
+**Merge, v2 against v1.** v2 wins only if the UTC date of its `source_updated_at` is after the
+member's latest v1 `snapshot_date`. Otherwise v1 had already seen that change, and the v2 row is a
+replay of older data. `last_contact_at` is not used here. With no v1 version, v2 is used.
+
+**Where v2 is silent.** v2 has no sex, birth year or channel preferences. When it wins, they come
+from the winning v1 version. If its `last_contact` is empty, v1's last contact time and outcome are
+kept together. With no v1 version, sex and birth year are null, and `opted_in` allows phone but
+not SMS. All of this is worked out again on every recompute, so arrival order does not matter.
+
+**Suppression.** An opt-out or a date of death in any version, even an older or rejected one,
+is permanent. In v2, `opted_out` in any spelling (`Opted-Out`, `OPTED OUT`) is an opt-out, only an
+exact `opted_in` allows contact and it never clears an opt-out, and any other value is consent unknown. Clearing one is a manual compliance action and is not part of v1.
 
 **Contact.** Every member returned has `contactable` and `contact_block_reasons`. A blocked
 member is returned without a phone or channels. A bad phone or a `wrong_number` outcome does
@@ -148,7 +178,12 @@ Loading the same files again changes no member, claim, gap or rejected row. Only
 | 23 timestamps use a -05:00 or -06:00 offset. | Compared as text, the wrong version could win or the waiting order could be wrong. We compare instants and return UTC. |
 | 2 members were last contacted after the snapshot date: SYN-M-751865 and SYN-M-756003. | They are kept, with a value in `data_warnings`. The agent should treat that date with care. |
 | Claims have no ID. | Two claims for the same member, code and day count as one, and the later `received_date` wins. |
-| There are no duplicate members and nobody is deceased. | Nothing changes for agents today. Those rules are tested only with our own fixtures. |
+| The v1 files have no duplicate members and nobody deceased. | Nothing changes for agents. |
+| **In v2, all 5 members who are also in v1 have a different name and phone.** | Atlasyn does not reuse IDs, and names in these test exports are inconsistent, so we match on ID alone. When v2 wins, agents see the v2 name and phone. Each member has a `name_mismatch` warning, so an agent should confirm identity before discussing health. |
+| v2 opts out SYN-M-028424, whom v1 allowed. | The member leaves the priority list, where they ranked third for Brooks T. |
+| v2 reports SYN-M-900102 as deceased. They are not in v1. | The member can be looked up, but is never on a priority list. |
+| The v2 row for SYN-M-106156 was last changed before the v1 snapshot. | It is stale, so agents keep seeing v1. |
+| SYN-M-372299 is in the v2 file twice, with identical content. | It is stored once and listed once. |
 
 ## Assumptions
 
@@ -156,6 +191,11 @@ Loading the same files again changes no member, claim, gap or rejected row. Only
 |---|---|
 | The newest `last_contact_at` wins the merge. | Decided by Daniel Thorne |
 | Merge ties go to the later `snapshot_date`, then the higher content hash. This is our own choice. | Daniel Thorne |
+| v2 beats v1 only when it changed on a later UTC day than the latest v1 snapshot. | Decided by Daniel Thorne |
+| The same member ID in v1 and v2 is the same person, even though all 5 shared IDs have different names. | Confirmed by Daniel Thorne |
+| v2 `opted_out` is read after trimming, lowercasing and turning spaces and hyphens into underscores. An inexact spelling is still a permanent opt-out, with a data-quality warning. `opted_in` must be exact; `Opted In`, for example, is consent unknown. | Nadia Thorne (compliance) |
+| With no v1 version, v2 `opted_in` allows phone calls but not SMS. | Nadia Thorne (compliance) |
+| A v2 row whose `last_contact.at` is invalid or more than 24 hours ahead is rejected, as in v1. | To be confirmed |
 | Opt-out and deceased are permanent once seen in any version. | Rule owned by Nadia Thorne (compliance) |
 | A valid `closes_gap` claim closes the gap by itself. The risk: CBP really depends on a controlled reading, which this feed does not contain. | To be confirmed |
 | A claim counts for the calendar year of the winner's snapshot. | To be confirmed |

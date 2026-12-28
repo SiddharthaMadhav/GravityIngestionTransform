@@ -139,13 +139,13 @@ describe('lookup', () => {
 describe('search', () => {
   test('pages through every member exactly once', async () => {
     const all = await searchAll();
-    expect(all).toHaveLength(112);
-    expect(new Set(all.map((m) => m.mbr_id)).size).toBe(112);
+    expect(all).toHaveLength(114);
+    expect(new Set(all.map((m) => m.mbr_id)).size).toBe(114);
   });
 
   test('filters combine', async () => {
     const cbp = await searchAll('&gap=CBP');
-    expect(cbp).toHaveLength(96); // effective gaps, after claims
+    expect(cbp).toHaveLength(98); // effective gaps, after claims
     const some = await searchAll('&care_manager_id=engstrom-k&risk_level=Very%20High&contactable=true');
     expect(some.length).toBeGreaterThan(0);
     for (const m of some) {
@@ -153,12 +153,12 @@ describe('search', () => {
     }
   });
 
-  test('opted-out members are returned, flagged, and without a way to reach them', async () => {
+  test('blocked members are returned, flagged, and without a way to reach them', async () => {
     const blocked = await searchAll('&contactable=false');
-    expect(blocked).toHaveLength(8);
+    expect(blocked).toHaveLength(10);
     for (const m of blocked) {
       expect(m).toMatchObject({ phone: null, allowed_channels: [] });
-      expect(m.contact_block_reasons).toContain('do_not_contact');
+      expect(m.contact_block_reasons).toContain(m.mbr_id === 'SYN-M-900102' ? 'deceased' : 'do_not_contact');
       expect((await lookup(m.mbr_id)).json()).toEqual(m);
     }
   });
@@ -183,12 +183,12 @@ describe('search', () => {
 
 describe('care managers and priorities', () => {
   const expected = [
-    ['alvarez-r', 'Alvarez R.', 17, ['SYN-M-864289', 'SYN-M-160053', 'SYN-M-044604']],
-    ['brooks-t', 'Brooks T.', 20, ['SYN-M-381712', 'SYN-M-225340', 'SYN-M-028424']],
+    ['alvarez-r', 'Alvarez R.', 16, ['SYN-M-864289', 'SYN-M-160053', 'SYN-M-044604']],
+    ['brooks-t', 'Brooks T.', 19, ['SYN-M-381712', 'SYN-M-372299', 'SYN-M-225340']],
     ['engstrom-k', 'Engström K.', 16, ['SYN-M-177150', 'SYN-M-422610', 'SYN-M-656460']],
     ['gomez-l', 'Gomez L.', 18, ['SYN-M-989005', 'SYN-M-216327', 'SYN-M-091947']],
-    ['huang-j', 'Huang J.', 14, ['SYN-M-116515', 'SYN-M-373635', 'SYN-M-342879']],
-    ['jackson-d', 'Jackson D.', 16, ['SYN-M-542664', 'SYN-M-134449', 'SYN-M-996545']],
+    ['huang-j', 'Huang J.', 15, ['SYN-M-116515', 'SYN-M-373635', 'SYN-M-342879']],
+    ['jackson-d', 'Jackson D.', 17, ['SYN-M-542664', 'SYN-M-134449', 'SYN-M-996545']],
   ] as const;
 
   test('lists the care managers with their worklist counts', async () => {
@@ -232,8 +232,8 @@ describe('care managers and priorities', () => {
 
   test('limit keeps the top of the list; total stays the full count', async () => {
     const res = (await get('/v1/care-managers/brooks-t/priorities?limit=2')).json();
-    expect(res.data.map((d: any) => d.member.mbr_id)).toEqual(['SYN-M-381712', 'SYN-M-225340']);
-    expect(res.total).toBe(20);
+    expect(res.data.map((d: any) => d.member.mbr_id)).toEqual(['SYN-M-381712', 'SYN-M-372299']);
+    expect(res.total).toBe(19);
   });
 
   test.each(['nobody', 'Alvarez%20R.', '%00'])('care manager %s is 404', async (id) => {
@@ -282,7 +282,7 @@ describe('ingest and status', () => {
     const res = await post('/v1/ingest', { source: 'bundled' }, 'admin');
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
-      members: { received: 112, inserted: 0, unchanged: 112, rejected: 0 },
+      members: { received: 120, inserted: 0, unchanged: 120, rejected: 0 },
       claims: { received: 8, inserted: 0, updated: 0, unchanged: 8, rejected: 0 },
       golden_records_changed: 0,
     });
@@ -302,11 +302,11 @@ describe('ingest and status', () => {
   test('status shows the counts for the supplied files', async () => {
     const res = await get('/v1/admin/status', 'admin');
     expect(res.json()).toMatchObject({
-      members: { total: 112, contactable: 104, not_contactable: 8, blocked_by_reason: { do_not_contact: 8 } },
-      open_gaps: { 'CBP': 96, 'BCS-E': 25 },
+      members: { total: 114, contactable: 104, not_contactable: 10, blocked_by_reason: { do_not_contact: 9, deceased: 1 } },
+      open_gaps: { 'CBP': 98, 'BCS-E': 27 },
       claims: { total: 8, unmatched: 0 },
       rejected_rows: { total: 0 },
-      data_warnings: { last_contact_after_snapshot: 2 },
+      data_warnings: { last_contact_after_snapshot: 2, name_mismatch: 5 },
       last_attempt: { status: 'succeeded', error_code: null },
     });
   });

@@ -5,9 +5,35 @@ import * as store from '../db/ingest.js';
 import { clearGolden, upsertGolden } from '../db/golden.js';
 import { compareClaims } from '../domain/merge.js';
 import { buildGolden } from '../domain/golden.js';
-import { canonicalJson, contentHash } from '../domain/normalise.js';
-import * as atlasyn from './atlasyn-v1.js';
+import { canonicalJson, contentHash, parseInstant } from '../domain/normalise.js';
+import type { MemberVersion, Suppression } from '../domain/types.js';
+import * as v1 from './atlasyn-v1.js';
+import * as v2 from './atlasyn-v2.js';
 import type { IngestPayload } from './payload.js';
+
+interface MemberMapper {
+  SOURCE: string;
+  memberId(raw: unknown): string | null;
+  memberRejections(raw: unknown, now: Date): string[];
+  memberWarnings(raw: unknown, snapshotDate: string): string[];
+  memberSuppression(raw: unknown): Suppression;
+  mapMember(raw: unknown, snapshotDate: string, hash: string, exportedAt: Date | null): MemberVersion;
+}
+
+const MAPPERS: Record<MemberVersion['schemaVersion'], MemberMapper> = { '1': v1, '2': v2 };
+
+type Page = IngestPayload['member_pages'][number];
+
+/** The parts of a page that every schema has. */
+function readPage(page: Page) {
+  if (page.schema_version !== '2') {
+    return { schemaVersion: '1' as const, snapshotDate: page.snapshot_date, exportedAt: null, rows: page.data };
+  }
+  const exported = parseInstant(page.exported_at);
+  if (!exported.ok) throw new Error('payloadSchema lets only valid timestamps through');
+  const snapshotDate = exported.instant.toISOString().slice(0, 10); // the UTC date
+  return { schemaVersion: '2' as const, snapshotDate, exportedAt: exported.instant, rows: page.members };
+}
 
 export interface IngestResult {
   run_id: string;
@@ -23,7 +49,7 @@ export interface IngestOptions {
 
 /** Sorts every row into what will be stored. Does not touch the database. */
 function classify(payload: IngestPayload, now: Date) {
-  const versions: store.VersionRow[] = [];
+  const versions = new Map<string, store.VersionRow>();
   const suppressions: store.SuppressionRow[] = [];
   const claims = new Map<string, store.ClaimRow>();
   const rejected: store.RejectedRow[] = [];
@@ -31,30 +57,42 @@ function classify(payload: IngestPayload, now: Date) {
   let membersReceived = 0;
 
   for (const page of payload.member_pages) {
-    for (const raw of page.data) {
+    const { schemaVersion, snapshotDate, exportedAt, rows } = readPage(page);
+    const mapper = MAPPERS[schemaVersion];
+    const source = mapper.SOURCE;
+    for (const raw of rows) {
       membersReceived++;
       const hash = contentHash(raw);
-      const mbrId = atlasyn.memberId(raw);
-      const reasons = atlasyn.memberRejections(raw, now);
-      const warnings = atlasyn.memberWarnings(raw, page.snapshot_date);
+      const mbrId = mapper.memberId(raw);
+      const reasons = mapper.memberRejections(raw, now);
+      const warnings = mapper.memberWarnings(raw, snapshotDate);
 
       // Before the reject check: a refused row can still carry an opt-out.
       if (mbrId !== null) {
         touched.add(mbrId);
-        const s = atlasyn.memberSuppression(raw);
+        const s = mapper.memberSuppression(raw);
         if (s.doNotContact) suppressions.push({ mbr_id: mbrId, kind: 'do_not_contact', content_hash: hash });
         if (s.deceased) suppressions.push({ mbr_id: mbrId, kind: 'deceased', content_hash: hash });
       }
 
       if (mbrId === null || reasons.length > 0) {
-        rejected.push({ kind: 'member', content_hash: hash, reasons, warnings, raw: canonicalJson(raw) });
+        rejected.push({ source, kind: 'member', content_hash: hash, reasons, warnings, raw: canonicalJson(raw) });
         continue;
       }
-      versions.push({
+      // One upsert cannot touch the same version twice, so settle repeats here.
+      const key = JSON.stringify([source, mbrId, snapshotDate, hash]);
+      const seen = versions.get(key);
+      if (seen && (seen.exported_at?.getTime() ?? 0) >= (exportedAt?.getTime() ?? 0)) continue;
+      const mapped = mapper.mapMember(raw, snapshotDate, hash, exportedAt);
+      versions.set(key, {
+        source,
+        schema_version: schemaVersion,
         mbr_id: mbrId,
-        snapshot_date: page.snapshot_date,
+        snapshot_date: snapshotDate,
         content_hash: hash,
-        last_contact_at: atlasyn.mapMember(raw, page.snapshot_date, hash).lastContactAt,
+        last_contact_at: mapped.lastContactAt,
+        source_updated_at: mapped.sourceUpdatedAt,
+        exported_at: exportedAt,
         warnings,
         raw,
       });
@@ -63,12 +101,12 @@ function classify(payload: IngestPayload, now: Date) {
 
   for (const raw of payload.claims.data) {
     const hash = contentHash(raw);
-    const reasons = atlasyn.claimRejections(raw);
+    const reasons = v1.claimRejections(raw);
     if (reasons.length > 0) {
-      rejected.push({ kind: 'claim', content_hash: hash, reasons, warnings: [], raw: canonicalJson(raw) });
+      rejected.push({ source: v1.SOURCE, kind: 'claim', content_hash: hash, reasons, warnings: [], raw: canonicalJson(raw) });
       continue;
     }
-    const c = atlasyn.mapClaim(raw);
+    const c = v1.mapClaim(raw);
     touched.add(c.mbrId);
     const row: store.ClaimRow = {
       mbr_id: c.mbrId,
@@ -85,7 +123,14 @@ function classify(payload: IngestPayload, now: Date) {
     if (!seen || compareClaims(row, seen) > 0) claims.set(key, row);
   }
 
-  return { versions, suppressions, claims: [...claims.values()], rejected, touched: [...touched], membersReceived };
+  return {
+    versions: [...versions.values()],
+    suppressions,
+    claims: [...claims.values()],
+    rejected,
+    touched: [...touched],
+    membersReceived,
+  };
 }
 
 /** Rebuilds the golden records of these members and returns how many changed. */
@@ -101,15 +146,13 @@ export async function recompute(
   const golden = [];
   for (const [mbrId, stored] of versions) {
     const mapped = stored.map((v) => ({
-      ...atlasyn.mapMember(v.raw, v.snapshot_date, v.content_hash),
+      ...MAPPERS[v.schema_version].mapMember(v.raw, v.snapshot_date, v.content_hash, v.exported_at),
       source: v.source,
       warnings: v.warnings,
     }));
-    const [first, ...rest] = mapped;
-    if (!first) continue;
     golden.push(
       buildGolden(
-        [first, ...rest],
+        mapped,
         suppressions.get(mbrId) ?? { doNotContact: false, deceased: false },
         claims.get(mbrId) ?? [],
       ),
@@ -171,10 +214,10 @@ async function storeBatch(
 ): Promise<IngestResult> {
   await store.lockTenant(tenantId, client);
 
-  const inserted = await store.insertVersions(tenantId, client, atlasyn.SOURCE, runId, batch.versions);
+  const inserted = await store.insertVersions(tenantId, client, runId, batch.versions);
   await store.insertSuppressions(tenantId, client, runId, batch.suppressions);
   const claims = await store.upsertClaims(tenantId, client, runId, batch.claims);
-  await store.insertRejected(tenantId, client, atlasyn.SOURCE, runId, batch.rejected);
+  await store.insertRejected(tenantId, client, runId, batch.rejected);
   // Every member mentioned, not only those with new rows, so replaying a file
   // also repairs golden records after a rule change.
   const goldenChanged = await recompute(tenantId, client, batch.touched);

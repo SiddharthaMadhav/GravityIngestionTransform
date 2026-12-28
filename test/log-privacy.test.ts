@@ -17,11 +17,14 @@ let person: any;
 let sensitive: string[];
 
 beforeAll(async () => {
-  const people = (await loadBundled()).member_pages.flatMap((p) => p.data as any[]);
+  const { member_pages } = await loadBundled();
+  const people = member_pages.flatMap((p) => (p.schema_version === '2' ? [] : (p.data as any[])));
+  const v2People = member_pages.flatMap((p) => (p.schema_version === '2' ? (p.members as any[]) : []));
   person = people[0];
   sensitive = [
     ...new Set(
-      people.flatMap((m) => [m.mbr_id, m.mbr_id.slice(6), m.first_name, m.last_name, m.phone, m.phone.replace(/\D/g, '')]),
+      people.flatMap((m) => [m.mbr_id, m.mbr_id.slice(6), m.first_name, m.last_name, m.phone, m.phone.replace(/\D/g, '')])
+        .concat(v2People.flatMap((m) => [m.member_id, m.given_name, m.family_name, m.phone_e164])),
     ),
   ].filter((s) => s !== '' && s !== 'N/A');
 

@@ -1,14 +1,18 @@
-// Everything that knows the Atlasyn v1 field names lives in this file. A later
-// source schema needs a new file like this one and nothing else.
+// Everything that knows the Atlasyn v1 field names lives in this file.
 import { parseDoNotContact } from '../domain/contactability.js';
-import { canonicalJson, isValidDate, isValidMbrId, parseInstant } from '../domain/normalise.js';
+import { isValidDate, isValidMbrId, parseInstant } from '../domain/normalise.js';
 import { RISK_LEVELS, type MemberVersion, type RiskLevel, type Suppression } from '../domain/types.js';
+import {
+  asRow,
+  hasUnstorableText,
+  isAfterSnapshot,
+  isGapList,
+  reportsDeath,
+  text,
+  timestampRejection,
+} from './raw.js';
 
 export const SOURCE = 'atlasyn-v1';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-type Row = Record<string, unknown>;
 
 export interface MappedClaim {
   mbrId: string;
@@ -18,21 +22,8 @@ export interface MappedClaim {
   note: string;
 }
 
-function asRow(value: unknown): Row {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : {};
-}
-
-function text(value: unknown): string | null {
-  return typeof value === 'string' ? value : null;
-}
-
 function bool(value: unknown): boolean | null {
   return typeof value === 'boolean' ? value : null;
-}
-
-/** Postgres cannot store NUL or half of a surrogate pair, so one would fail the batch. */
-function hasUnstorableText(raw: unknown): boolean {
-  return /(?<!\\)(?:\\\\)*\\u(?:0000|d[89a-f])/.test(canonicalJson(raw));
 }
 
 /** The row's member ID, or null when it is missing or malformed. */
@@ -48,22 +39,10 @@ export function memberRejections(raw: unknown, now: Date): string[] {
   if (memberId(raw) === null) reasons.push('invalid_mbr_id');
 
   if (row.last_contact_at !== null && row.last_contact_at !== undefined) {
-    const parsed = parseInstant(row.last_contact_at);
-    if (!parsed.ok) {
-      reasons.push(
-        parsed.reason === 'missing_timezone'
-          ? 'last_contact_at_missing_timezone'
-          : 'last_contact_at_unparseable',
-      );
-    } else if (parsed.instant.getTime() > now.getTime() + DAY_MS) {
-      reasons.push('last_contact_at_in_future'); // it would win every merge
-    }
+    const reason = timestampRejection('last_contact_at', row.last_contact_at, now);
+    if (reason) reasons.push(reason); // in the future, it would win every merge
   }
-
-  const gaps = row.open_gaps;
-  if (!Array.isArray(gaps) || !gaps.every((g) => typeof g === 'string')) {
-    reasons.push('invalid_open_gaps');
-  }
+  if (!isGapList(row.open_gaps)) reasons.push('invalid_open_gaps');
   if (!RISK_LEVELS.includes(row.risk_level as RiskLevel)) reasons.push('unknown_risk_level');
   if (hasUnstorableText(raw)) reasons.push('unstorable_text');
   return reasons;
@@ -76,21 +55,16 @@ export function memberWarnings(raw: unknown, snapshotDate: string): string[] {
   if (typeof asRow(row.contact_prefs).do_not_contact !== 'boolean') {
     warnings.push('do_not_contact_not_boolean');
   }
-  const contact = parseInstant(row.last_contact_at);
-  if (contact.ok && contact.instant.getTime() >= Date.parse(snapshotDate) + DAY_MS) {
-    warnings.push('last_contact_after_snapshot');
-  }
+  if (isAfterSnapshot(row.last_contact_at, snapshotDate)) warnings.push('last_contact_after_snapshot');
   return warnings;
 }
 
 /** Works on any row, including rejected ones: a bad date must not lose an opt-out. */
 export function memberSuppression(raw: unknown): Suppression {
   const row = asRow(raw);
-  const deceased = row.deceased_date;
   return {
     doNotContact: parseDoNotContact(asRow(row.contact_prefs).do_not_contact) === true,
-    // Any value counts, even one that is not a valid date.
-    deceased: deceased !== null && deceased !== undefined && deceased !== '',
+    deceased: reportsDeath(row.deceased_date),
   };
 }
 
@@ -100,6 +74,9 @@ export function mapMember(raw: unknown, snapshotDate: string, contentHash: strin
   const prefs = asRow(row.contact_prefs);
   const contact = parseInstant(row.last_contact_at);
   return {
+    schemaVersion: '1',
+    sourceUpdatedAt: null,
+    exportedAt: null,
     mbrId: row.mbr_id as string,
     snapshotDate,
     contentHash,

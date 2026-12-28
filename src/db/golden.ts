@@ -52,7 +52,7 @@ function toRow(g: GoldenRecord<SourcedVersion>): GoldenRow {
     last_contact_at: w.lastContactAt,
     last_contact_outcome: w.lastContactOutcome,
     ...g.contact,
-    warnings: w.warnings,
+    warnings: g.nameMismatch ? [...w.warnings, 'name_mismatch'] : w.warnings,
     winner_source: w.source,
     winner_snapshot_date: w.snapshotDate,
     winner_content_hash: w.contentHash,

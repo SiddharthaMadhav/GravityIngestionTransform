@@ -12,9 +12,10 @@ export interface AppDeps {
   pool: pg.Pool;
   logger: Logger;
   now?: () => Date;
+  v1Enabled?: boolean;
 }
 
-export function buildApp({ pool, logger, now = () => new Date() }: AppDeps): FastifyInstance {
+export function buildApp({ pool, logger, now = () => new Date(), v1Enabled = true }: AppDeps): FastifyInstance {
   const app = Fastify({
     loggerInstance: logger as FastifyBaseLogger,
     // Fastify's own request log prints the raw URL. The hook below replaces it.
@@ -49,7 +50,7 @@ export function buildApp({ pool, logger, now = () => new Date() }: AppDeps): Fas
   healthRoutes(app, pool);
   // Each register() is its own scope, so its role check covers only its own routes.
   app.register(async (scope) => memberRoutes(scope, pool));
-  app.register(async (scope) => adminRoutes(scope, pool, now));
+  app.register(async (scope) => adminRoutes(scope, pool, now, v1Enabled));
   adminPageRoutes(app, pool);
   return app;
 }

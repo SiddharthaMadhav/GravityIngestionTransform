@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { pickWinner } from '../../src/domain/merge.js';
+import { chooseVersions } from '../../src/domain/merge.js';
 import { parseInstant } from '../../src/domain/normalise.js';
 import type { MemberVersion } from '../../src/domain/types.js';
 import { version } from './fixtures.js';
@@ -14,7 +14,7 @@ function permutations<T>(items: T[]): T[][] {
 /** Checks the winner is the same for every arrival order. */
 function expectWinner(versions: MemberVersion[], winner: MemberVersion) {
   for (const order of permutations(versions)) {
-    expect(pickWinner(order as [MemberVersion, ...MemberVersion[]])).toBe(winner);
+    expect(chooseVersions(order).winner).toBe(winner);
   }
 }
 

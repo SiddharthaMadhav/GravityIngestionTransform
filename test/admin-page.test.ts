@@ -24,7 +24,7 @@ test('the page opens without a key and shows the counts, but no member data', as
   const res = await app.inject('/admin');
   expect(res.statusCode).toBe(200);
   expect(res.headers['content-type']).toContain('text/html');
-  for (const text of ['Last attempt', 'Last success', '>112<', '>104<', '>96<', '>25<']) {
+  for (const text of ['Last attempt', 'Last success', '>114<', '>104<', '>98<', '>27<']) {
     expect(res.body).toContain(text);
   }
   const { rows } = await db.pool.query('SELECT mbr_id, last_name, phone FROM golden_members');

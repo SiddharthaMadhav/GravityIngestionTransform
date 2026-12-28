@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import type { Logger } from 'pino';
 import { syncApiKeys, type Role } from './db/api-keys.js';
+import { getStatus } from './db/status.js';
 import { ensureTenant } from './db/tenants.js';
 import { ingest } from './ingest/ingest.js';
 import { loadBundled } from './ingest/payload.js';
@@ -18,16 +19,17 @@ export interface ApiKey {
 export async function bootstrap(
   pool: pg.Pool,
   logger: Logger,
-  options: { seed: boolean; now: () => Date; keys: readonly ApiKey[] },
+  options: { seed: boolean; v1Enabled?: boolean; now: () => Date; keys: readonly ApiKey[] },
 ): Promise<void> {
   await ensureTenant(HARBORVIEW, pool, 'Harborview Health Partners ACO');
   await ensureTenant(TENANT2, pool, 'Second demo ACO'); // stays empty
   await syncApiKeys(pool, options.keys.flatMap((k) => (k.key ? [{ ...k, key: k.key }] : [])));
   if (!options.seed) return;
 
-  const result = await ingest(HARBORVIEW, pool, await loadBundled(), {
+  const result = await ingest(HARBORVIEW, pool, await loadBundled({ v1Enabled: options.v1Enabled }), {
     trigger: 'startup',
     now: options.now,
   });
-  logger.info({ tenant_id: HARBORVIEW, ...result }, 'seed complete');
+  const { data_warnings } = await getStatus(HARBORVIEW, pool); // counts by code only
+  logger.info({ tenant_id: HARBORVIEW, ...result, data_warnings }, 'seed complete');
 }
