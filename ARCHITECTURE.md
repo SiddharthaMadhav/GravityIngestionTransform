@@ -26,5 +26,3 @@ A full pull is 100,000 pages at 5 requests per second: 5.6 hours. Ask the vendor
 - **Storage:** partition by tenant, batch upserts, add read replicas.
 
 **What Postgres gives up:** one primary takes all writes; replicas lag, so contact flags must come from the primary; frequent updates cost vacuum work; text search is weaker than a search engine's.
-
-The 200 ms p95 lookup target is not yet measured.
