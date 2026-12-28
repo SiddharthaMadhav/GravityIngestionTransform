@@ -3,7 +3,8 @@
 Merges Atlasyn Health member exports and recent claims into one golden record per
 member, and serves those records to care-management agents. All data is synthetic.
 
-**Status:** milestone 1 of 6 (skeleton): health checks, migrations and the container.
+**Status:** milestone 2 of 6. The merge, gap, contactability and priority rules exist as
+tested functions in `src/domain`. Nothing is ingested or served yet.
 
 ## Run locally
 
@@ -46,3 +47,9 @@ Set `TEST_DATABASE_URL` to use a different server; its user must be able to crea
 3. Set the health check path to `/readyz`.
 
 Migrations run at startup under an advisory lock, so there is no separate release step.
+
+## What I cut
+
+- **Call outcomes are not captured in v1.** The worklist reflects a call only after a later
+  export includes it. The next step would be a separate, append-only outcomes table that
+  affects priority but not the merge winner.
