@@ -71,12 +71,23 @@ const UPSERT = `
     ${names.map((n) => `${n} = excluded.${n}`).join(', ')}, updated_at = now()
   WHERE (${list('g.')}) IS DISTINCT FROM (${list('excluded.')})`;
 
-/** Writes golden records and returns how many changed. member_ref is never touched. */
+/** Writes golden records and returns how many changed. */
 export async function upsertGolden(
   tenantId: string,
   client: pg.PoolClient,
   records: readonly GoldenRecord<SourcedVersion>[],
 ): Promise<number> {
+  // A member gets one random ID on first sight and keeps it for good.
+  await client.query(
+    `INSERT INTO member_refs (tenant_id, mbr_id) SELECT $1, unnest($2::text[])
+     ON CONFLICT (tenant_id, mbr_id) DO NOTHING`,
+    [tenantId, records.map((r) => r.winner.mbrId)],
+  );
   const res = await client.query(UPSERT, [tenantId, JSON.stringify(records.map(toRow))]);
   return res.rowCount ?? 0;
+}
+
+/** Only golden_members: member_refs must survive a rebuild. */
+export async function clearGolden(tenantId: string, client: pg.PoolClient): Promise<void> {
+  await client.query('DELETE FROM golden_members WHERE tenant_id = $1', [tenantId]);
 }

@@ -62,7 +62,7 @@ export function send(
 
 export async function golden(pool: pg.Pool, mbrId = ID, tenant = 't1') {
   const { rows } = await pool.query(
-    'SELECT * FROM golden_members WHERE tenant_id = $1 AND mbr_id = $2',
+    'SELECT * FROM golden_members JOIN member_refs USING (tenant_id, mbr_id) WHERE tenant_id = $1 AND mbr_id = $2',
     [tenant, mbrId],
   );
   return rows[0];
@@ -71,7 +71,7 @@ export async function golden(pool: pg.Pool, mbrId = ID, tenant = 't1') {
 /** Everything an ingest stores except the run history, for before/after checks. */
 export async function snapshot(pool: pg.Pool) {
   const state: Record<string, unknown[]> = {};
-  for (const table of ['member_versions', 'suppressions', 'claims', 'rejected_rows', 'golden_members']) {
+  for (const table of ['member_versions', 'suppressions', 'claims', 'rejected_rows', 'member_refs', 'golden_members']) {
     state[table] = (await pool.query(`SELECT t::text AS row FROM ${table} t ORDER BY 1`)).rows;
   }
   return state;

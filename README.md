@@ -58,6 +58,18 @@ Migrations run at startup under an advisory lock, so there is no separate releas
 | When a phone is unusable and the last outcome was `wrong_number`, `phone_status` is `invalid`, not `suspect`. | To be confirmed |
 | A gap code listed twice in one record counts once, so it cannot raise a member's priority. | To be confirmed |
 | A claim whose `note` is neither `closes_gap` nor `informational` is rejected, so a misspelling shows up in the rejected counts instead of quietly leaving a gap open. | To be confirmed |
+| `open_gaps` containing anything but text, a claim with no `code`, and text Postgres cannot store are also rejected. | To be confirmed |
+| An opt-out or death in a rejected row is kept even if we have no record of that member yet, and applies when they arrive. | Nadia Thorne (compliance) |
+
+## Design notes
+
+- **Blocked members carry no phone.** A database check refuses to store a phone number or
+  contact channel on a golden record that is not contactable, as a second line of defence.
+- **Failed ingests are recorded.** A run is saved as `running` before its data transaction
+  and closed as `succeeded` or `failed` afterwards. A failure rolls back all data and stores
+  only an error code. A run left `running` by a crash does not block later ones.
+- **Links survive a rebuild.** `member_ref` lives in its own table, so `golden_members` can be
+  emptied and rebuilt from the stored versions, suppressions and claims.
 
 ## What I cut
 

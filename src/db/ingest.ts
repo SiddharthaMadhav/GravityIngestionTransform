@@ -134,26 +134,62 @@ export async function insertRejected(
   );
 }
 
-export async function insertRun(
+// The three run functions take the pool, not the ingest's own connection, because
+// they must be kept when the data transaction rolls back.
+
+export async function startRun(
   tenantId: string,
-  client: pg.PoolClient,
-  run: { trigger: string; startedAt: Date; finishedAt: Date },
+  pool: pg.Pool,
+  run: { runId: string; trigger: string; startedAt: Date },
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO ingest_runs (tenant_id, run_id, trigger, started_at, status)
+     VALUES ($1, $2, $3, $4, 'running')`,
+    [tenantId, run.runId, run.trigger, run.startedAt],
+  );
+}
+
+export async function failRun(
+  tenantId: string,
+  pool: pg.Pool,
+  runId: string,
+  finishedAt: Date,
+  errorCode: string,
+): Promise<void> {
+  await pool.query(
+    `UPDATE ingest_runs SET status = 'failed', finished_at = $3, error_code = $4
+     WHERE tenant_id = $1 AND run_id = $2`,
+    [tenantId, runId, finishedAt, errorCode],
+  );
+}
+
+export async function succeedRun(
+  tenantId: string,
+  pool: pg.Pool,
+  finishedAt: Date,
   r: IngestResult,
 ): Promise<void> {
-  await client.query(
-    `INSERT INTO ingest_runs
-       (tenant_id, run_id, trigger, started_at, finished_at,
-        members_received, members_inserted, members_unchanged, members_rejected,
-        claims_received, claims_inserted, claims_updated, claims_unchanged, claims_rejected,
-        golden_changed)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+  await pool.query(
+    `UPDATE ingest_runs SET status = 'succeeded', finished_at = $3,
+       members_received = $4, members_inserted = $5, members_unchanged = $6, members_rejected = $7,
+       claims_received = $8, claims_inserted = $9, claims_updated = $10, claims_unchanged = $11,
+       claims_rejected = $12, golden_changed = $13
+     WHERE tenant_id = $1 AND run_id = $2`,
     [
-      tenantId, r.run_id, run.trigger, run.startedAt, run.finishedAt,
+      tenantId, r.run_id, finishedAt,
       r.members.received, r.members.inserted, r.members.unchanged, r.members.rejected,
-      r.claims.received, r.claims.inserted, r.claims.updated, r.claims.unchanged, r.claims.rejected,
-      r.golden_records_changed,
+      r.claims.received, r.claims.inserted, r.claims.updated, r.claims.unchanged,
+      r.claims.rejected, r.golden_records_changed,
     ],
   );
+}
+
+export async function allMemberIds(tenantId: string, client: pg.PoolClient): Promise<string[]> {
+  const { rows } = await client.query<{ mbr_id: string }>(
+    'SELECT DISTINCT mbr_id FROM member_versions WHERE tenant_id = $1',
+    [tenantId],
+  );
+  return rows.map((r) => r.mbr_id);
 }
 
 function groupByMember<R extends { mbr_id: string }>(rows: readonly R[]): Map<string, R[]> {

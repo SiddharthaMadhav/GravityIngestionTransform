@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { bootstrap, HARBORVIEW, TENANT2 } from '../../src/bootstrap.js';
 import { rankWorklist } from '../../src/domain/priority.js';
-import { ingest } from '../../src/ingest/ingest.js';
+import { ingest, rebuildGolden } from '../../src/ingest/ingest.js';
 import { loadBundled } from '../../src/ingest/payload.js';
 import { createLogger } from '../../src/logger.js';
 import { captureLogs } from '../helpers.js';
@@ -91,6 +91,21 @@ test('ingesting the files again changes nothing except the run history', async (
   });
   expect(await snapshot(db.pool)).toEqual(before);
   expect(await count('ingest_runs')).toBe(2);
+});
+
+test('emptying and rebuilding golden_members gives identical records and member_refs', async () => {
+  const read = async () =>
+    (
+      await db.pool.query(
+        `SELECT to_jsonb(g) - 'updated_at' AS record, r.member_ref
+         FROM golden_members g JOIN member_refs r USING (tenant_id, mbr_id) ORDER BY mbr_id`,
+      )
+    ).rows;
+  const before = await read();
+  await db.pool.query('DELETE FROM golden_members');
+  expect(await rebuildGolden(HARBORVIEW, db.pool)).toBe(112);
+  expect(await read()).toEqual(before);
+  expect(before).toHaveLength(112);
 });
 
 test('the second tenant exists and is empty', async () => {

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { withTransaction } from '../db/pool.js';
 import * as store from '../db/ingest.js';
-import { upsertGolden } from '../db/golden.js';
+import { clearGolden, upsertGolden } from '../db/golden.js';
 import { compareClaims } from '../domain/merge.js';
 import { buildGolden } from '../domain/golden.js';
 import { canonicalJson, contentHash } from '../domain/normalise.js';
@@ -118,7 +118,25 @@ export async function recompute(
   return upsertGolden(tenantId, client, golden);
 }
 
-/** Stores one batch and updates the golden records, all in one transaction. */
+/** Empties golden_members for a tenant and derives it again from the stored inputs. */
+export async function rebuildGolden(tenantId: string, pool: pg.Pool): Promise<number> {
+  return withTransaction(pool, async (client) => {
+    await store.lockTenant(tenantId, client);
+    await clearGolden(tenantId, client);
+    return recompute(tenantId, client, await store.allMemberIds(tenantId, client));
+  });
+}
+
+/** A code that is safe to store and show: never a message, which can quote member data. */
+function safeErrorCode(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? `db_${code}` : 'internal_error';
+}
+
+/**
+ * Stores one batch and updates the golden records in one transaction. The run row
+ * is written outside it, so a failure rolls back all data but is still recorded.
+ */
 export async function ingest(
   tenantId: string,
   pool: pg.Pool,
@@ -126,41 +144,59 @@ export async function ingest(
   options: IngestOptions,
 ): Promise<IngestResult> {
   const startedAt = options.now();
-  const batch = classify(payload, startedAt);
   const runId = randomUUID();
+  await store.startRun(tenantId, pool, { runId, trigger: options.trigger, startedAt });
 
-  return withTransaction(pool, async (client) => {
-    await store.lockTenant(tenantId, client);
+  let result: IngestResult;
+  try {
+    const batch = classify(payload, startedAt);
+    result = await withTransaction(pool, (client) => storeBatch(tenantId, client, runId, payload, batch));
+  } catch (err) {
+    // If this write fails too (database gone), the run stays "running". That is
+    // harmless: only the advisory lock blocks other ingests, and it is already free.
+    await store.failRun(tenantId, pool, runId, options.now(), safeErrorCode(err)).catch(() => {});
+    throw err;
+  }
+  // Outside the try: the data is committed by now, so this must never say "failed".
+  await store.succeedRun(tenantId, pool, options.now(), result);
+  return result;
+}
 
-    const inserted = await store.insertVersions(tenantId, client, atlasyn.SOURCE, runId, batch.versions);
-    await store.insertSuppressions(tenantId, client, runId, batch.suppressions);
-    const claims = await store.upsertClaims(tenantId, client, runId, batch.claims);
-    await store.insertRejected(tenantId, client, atlasyn.SOURCE, runId, batch.rejected);
-    // Every member mentioned, not only those with new rows, so replaying a file
-    // also repairs golden records after a rule change.
-    const goldenChanged = await recompute(tenantId, client, batch.touched);
+async function storeBatch(
+  tenantId: string,
+  client: pg.PoolClient,
+  runId: string,
+  payload: IngestPayload,
+  batch: ReturnType<typeof classify>,
+): Promise<IngestResult> {
+  await store.lockTenant(tenantId, client);
 
-    const membersRejected = batch.rejected.filter((r) => r.kind === 'member').length;
-    const claimsReceived = payload.claims.data.length;
-    const claimsRejected = batch.rejected.length - membersRejected;
-    const result: IngestResult = {
-      run_id: runId,
-      members: {
-        received: batch.membersReceived,
-        inserted,
-        unchanged: batch.membersReceived - inserted - membersRejected,
-        rejected: membersRejected,
-      },
-      claims: {
-        received: claimsReceived,
-        inserted: claims.inserted,
-        updated: claims.updated,
-        unchanged: claimsReceived - claims.inserted - claims.updated - claimsRejected,
-        rejected: claimsRejected,
-      },
-      golden_records_changed: goldenChanged,
-    };
-    await store.insertRun(tenantId, client, { trigger: options.trigger, startedAt, finishedAt: options.now() }, result);
-    return result;
-  });
+  const inserted = await store.insertVersions(tenantId, client, atlasyn.SOURCE, runId, batch.versions);
+  await store.insertSuppressions(tenantId, client, runId, batch.suppressions);
+  const claims = await store.upsertClaims(tenantId, client, runId, batch.claims);
+  await store.insertRejected(tenantId, client, atlasyn.SOURCE, runId, batch.rejected);
+  // Every member mentioned, not only those with new rows, so replaying a file
+  // also repairs golden records after a rule change.
+  const goldenChanged = await recompute(tenantId, client, batch.touched);
+
+  const membersRejected = batch.rejected.filter((r) => r.kind === 'member').length;
+  const claimsReceived = payload.claims.data.length;
+  const claimsRejected = batch.rejected.length - membersRejected;
+  return {
+    run_id: runId,
+    members: {
+      received: batch.membersReceived,
+      inserted,
+      unchanged: batch.membersReceived - inserted - membersRejected,
+      rejected: membersRejected,
+    },
+    claims: {
+      received: claimsReceived,
+      inserted: claims.inserted,
+      updated: claims.updated,
+      unchanged: claimsReceived - claims.inserted - claims.updated - claimsRejected,
+      rejected: claimsRejected,
+    },
+    golden_records_changed: goldenChanged,
+  };
 }

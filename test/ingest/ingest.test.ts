@@ -251,11 +251,43 @@ test('the same mbr_id in two tenants stays separate', async () => {
   expect(a.member_ref).not.toBe(b.member_ref);
 });
 
-test('a failure part-way stores nothing', async () => {
-  await db.pool.query('ALTER TABLE ingest_runs ADD CHECK (members_received < 1)');
-  const before = await snapshot(db.pool);
-  await expect(send(db.pool, { members: [memberRow()] })).rejects.toThrow();
-  expect(await snapshot(db.pool)).toEqual(before);
+describe('run history', () => {
+  const runs = () => rows('SELECT status, error_code, finished_at, members_inserted FROM ingest_runs ORDER BY started_at');
+
+  test('a forced failure leaves the data unchanged and is recorded as failed', async () => {
+    await send(db.pool, { members: [memberRow()], claims: [claimRow()] });
+    const before = await snapshot(db.pool);
+
+    // Fails on the last write, after versions, suppressions and claims were stored.
+    await db.pool.query(`ALTER TABLE golden_members ADD CONSTRAINT boom CHECK (first_name <> 'Secretname')`);
+    const bad = {
+      members: [memberRow({ first_name: 'Secretname', last_contact_at: NEW, contact_prefs: prefs(true) }), 'junk'],
+      claims: [claimRow({ code: 'BCS-E' })],
+      now: new Date(NOW.getTime() + 1000),
+    };
+    await expect(send(db.pool, bad)).rejects.toThrow();
+
+    expect(await snapshot(db.pool)).toEqual(before);
+    const history = await runs();
+    expect(history).toMatchObject([
+      { status: 'succeeded', error_code: null, members_inserted: 1 },
+      { status: 'failed', error_code: 'db_23514', members_inserted: 0 },
+    ]);
+    expect(history[1].finished_at).not.toBeNull();
+    expect(JSON.stringify(await rows('SELECT * FROM ingest_runs'))).not.toMatch(/Secretname|SYN-M/);
+
+    await db.pool.query('ALTER TABLE golden_members DROP CONSTRAINT boom');
+    expect((await send(db.pool, bad)).members.inserted).toBe(1); // a retry works
+  });
+
+  test('a run left "running" by a crash does not block later ingests', async () => {
+    await db.pool.query(
+      `INSERT INTO ingest_runs (tenant_id, run_id, trigger, started_at, status)
+       VALUES ('t1', gen_random_uuid(), 'test', '2026-12-01', 'running')`,
+    );
+    expect((await send(db.pool, { members: [memberRow()] })).members.inserted).toBe(1);
+    expect((await runs()).map((r) => r.status)).toEqual(['running', 'succeeded']);
+  });
 });
 
 test('a claim from last year does not close a gap in this year', async () => {
