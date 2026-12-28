@@ -244,7 +244,7 @@ Stretch, only after milestone 6: `/metrics` and a merge audit trail. Rejected ro
 
 **README.md:** how to run locally and with Docker, example curl commands, assumptions and who confirms each, data issues found, why each technology was chosen (persistence, auth, framework), what was cut.
 
-**ARCHITECTURE.md (300 words maximum):** scaling to 5M records per tenant. Cover the queue, backpressure, retries under rate limits, and what Postgres gives up. Points to use:
+**ARCHITECTURE.md (300 words maximum):** answers three questions: how replay idempotency is guaranteed and tested, which data issues were found and how each affects agents, and scaling to 5M records per tenant. Cover the queue, backpressure, retries under rate limits, and what Postgres gives up. Points to use:
 - At page size 50 and 5 requests/second, 5M records is 100,000 pages, about 5.6 hours for a full pull. So ask the vendor for incremental or bulk export.
 - Queue one job per page, with bounded workers and a per-tenant token bucket; pause fetching when queue depth passes a limit.
 - On 429, honour `Retry-After`; otherwise use exponential backoff with jitter, then dead-letter. Retries are safe because writes are idempotent.

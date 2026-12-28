@@ -1,22 +1,30 @@
-# Scaling to 5M records per tenant
+# Architecture
 
-**Today:** one process ingests a batch in one transaction. That suits thousands of rows, not millions.
+Details are in the [README](README.md).
 
-**The vendor API is the first limit.** At 50 records per page and 5 requests per second, 5M records is 100,000 pages, about 5.6 hours. First, ask the vendor for incremental or bulk export.
+## Is replay safe?
 
-**Queue.** One job per page, each its own transaction. A page can be processed in any order, because the winner is chosen from all stored versions. Start with a Postgres jobs table; move to a broker only if it becomes the bottleneck.
+**Guaranteed by:** natural keys that include a content hash for member versions, so the database refuses duplicates; golden records derived from everything stored, so order never matters; and one locked transaction per ingest.
 
-**Backpressure.** A fixed number of workers, and one token bucket per tenant at 5 requests per second, so one tenant cannot starve another. Fetching pauses when the queue passes a set depth and resumes when it drains.
+**Tested by:** ingesting the files twice and comparing every stored row, shuffling arrival order, replaying an old export after a claim, running ingests in parallel, and forcing a failure.
 
-**Retries.** On 429, wait for `Retry-After`. On other temporary errors, use exponential backoff with jitter. After a few attempts, the job goes to a dead-letter table for review. Retrying is safe because writes are idempotent.
+## Which data issues affect agents?
 
-**Storage.** Partition tables by tenant; every key already starts with `tenant_id`. Keep upserts batched and recompute only the members in each page. Read replicas can serve reads, except contact flags.
+- **6 of 8 opted-out members still allow phone or SMS:** blocked, with no number returned.
+- **4 claims are newer than the export:** gaps close, so agents don't chase completed care.
+- **5 unusable phones, 19 wrong numbers:** members stay listed, marked `invalid` or `suspect`.
+- **32 shared phones, 4 shared names:** never used for matching; agents must confirm identity.
+- **Mixed time zones, 19 never contacted:** compared as UTC; never contacted ranks first among equals.
 
-**What Postgres gives up**
+## How does it scale to 5M records per tenant?
 
-- One primary takes all writes. Past its limit, split tenants across databases.
-- Replicas lag. Contact flags must come from the primary, or someone who just opted out could be called.
-- Frequent updates to golden records leave dead rows, so vacuum needs tuning.
-- Full-text search is weaker than a search engine's. We look up by ID and filter, so this is acceptable for now.
+A full pull is 100,000 pages at 5 requests per second: 5.6 hours. Ask the vendor for incremental or bulk export.
 
-**Not measured:** the target is a p95 lookup under 200 ms. Load-test it at 5M rows before promising it.
+- **Queue:** one job and transaction per page, with bounded workers.
+- **Backpressure:** a token bucket per tenant; fetching pauses when the queue is too deep.
+- **Retries:** honour `Retry-After` on 429; otherwise exponential backoff with jitter, then dead-letter.
+- **Storage:** partition by tenant, batch upserts, add read replicas.
+
+**What Postgres gives up:** one primary takes all writes; replicas lag, so contact flags must come from the primary; frequent updates cost vacuum work; text search is weaker than a search engine's.
+
+The 200 ms p95 lookup target is not yet measured.

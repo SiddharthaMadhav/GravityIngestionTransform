@@ -4,8 +4,8 @@ Merges Atlasyn Health member exports and recent claims into one golden record pe
 member, and serves those records to care-management agents. All data is synthetic.
 
 Two quality measures are tracked: BCS-E (breast cancer screening) and CBP (blood-pressure
-control). An open gap is a measure the member has not met yet. How this would grow to 5M
-records per tenant is in [ARCHITECTURE.md](ARCHITECTURE.md).
+control). An open gap is a measure the member has not met yet. [ARCHITECTURE.md](ARCHITECTURE.md)
+summarises replay safety, the data issues and scaling to 5M records per tenant.
 
 **Live:** https://api-production-51003cce.up.railway.app. The [status page](https://api-production-51003cce.up.railway.app/admin),
 `/healthz` and `/readyz` are open. Everything else needs a key, which is not in this repo.
