@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# Supplied source files: keep byte-for-byte.
+data/*.json -text

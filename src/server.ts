@@ -1,0 +1,32 @@
+import { loadConfig } from './config.js';
+import { migrate } from './db/migrate.js';
+import { createPool } from './db/pool.js';
+import { buildApp } from './http/app.js';
+import { createLogger } from './logger.js';
+
+const logger = createLogger();
+const config = loadConfig(process.env);
+const pool = createPool(config.DATABASE_URL, logger);
+const app = buildApp({ pool, logger });
+
+let stopping = false;
+async function stop(exitCode: number): Promise<void> {
+  if (stopping) return;
+  stopping = true;
+  await app.close();
+  await pool.end();
+  process.exit(exitCode);
+}
+process.on('SIGTERM', () => void stop(0));
+process.on('SIGINT', () => void stop(0));
+
+try {
+  // Listen first: /healthz answers during startup while /readyz stays 503.
+  await app.listen({ host: '0.0.0.0', port: config.PORT });
+  const applied = await migrate(pool);
+  logger.info({ applied }, 'migrations complete');
+} catch (err) {
+  // Exit so the platform restarts us, for example when Postgres is not up yet.
+  logger.fatal({ err }, 'startup failed');
+  await stop(1);
+}

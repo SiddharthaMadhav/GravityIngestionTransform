@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+.claude
+node_modules
+dist
+coverage
+test
+*.md

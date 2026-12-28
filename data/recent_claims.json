@@ -1,0 +1,60 @@
+{
+ "data": [
+  {
+   "mbr_id": "SYN-M-136746",
+   "code": "FLU",
+   "service_date": "2026-11-04",
+   "received_date": "2026-12-06",
+   "note": "informational"
+  },
+  {
+   "mbr_id": "SYN-M-424183",
+   "code": "A1C-LAB",
+   "service_date": "2026-11-10",
+   "received_date": "2026-12-11",
+   "note": "informational"
+  },
+  {
+   "mbr_id": "SYN-M-561795",
+   "code": "A1C-LAB",
+   "service_date": "2026-10-27",
+   "received_date": "2026-12-19",
+   "note": "informational"
+  },
+  {
+   "mbr_id": "SYN-M-545511",
+   "code": "CBP",
+   "service_date": "2026-12-23",
+   "received_date": "2026-12-25",
+   "note": "closes_gap"
+  },
+  {
+   "mbr_id": "SYN-M-055671",
+   "code": "CBP",
+   "service_date": "2026-12-24",
+   "received_date": "2026-12-27",
+   "note": "closes_gap"
+  },
+  {
+   "mbr_id": "SYN-M-762443",
+   "code": "CBP",
+   "service_date": "2026-12-22",
+   "received_date": "2026-12-24",
+   "note": "closes_gap"
+  },
+  {
+   "mbr_id": "SYN-M-214421",
+   "code": "AWV",
+   "service_date": "2026-11-24",
+   "received_date": "2026-12-06",
+   "note": "informational"
+  },
+  {
+   "mbr_id": "SYN-M-603099",
+   "code": "CBP",
+   "service_date": "2026-12-22",
+   "received_date": "2026-12-24",
+   "note": "closes_gap"
+  }
+ ]
+}
