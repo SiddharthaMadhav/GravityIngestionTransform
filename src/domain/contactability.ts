@@ -13,12 +13,18 @@ export interface Contactability {
   allowed_channels: Channel[];
 }
 
-/** Sticky: if any version ever said it, it stays. Nothing here can clear it. */
-export function combineSuppressions(all: readonly Suppression[]): Suppression {
-  return {
-    doNotContact: all.some((s) => s.doNotContact),
-    deceased: all.some((s) => s.deceased),
-  };
+const OPT_OUT_TEXT = new Set(['true', 'yes', 'y', '1']);
+
+/**
+ * Reads a do_not_contact value: true = opted out, false = not opted out, null =
+ * unknown. Loose values are accepted only in the direction that blocks contact,
+ * so "yes" is an opt-out but "false" as text is not consent.
+ */
+export function parseDoNotContact(value: unknown): boolean | null {
+  if (typeof value === 'boolean') return value;
+  if (value === 1) return true;
+  if (typeof value === 'string' && OPT_OUT_TEXT.has(value.trim().toLowerCase())) return true;
+  return null;
 }
 
 /**

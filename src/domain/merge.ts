@@ -16,6 +16,15 @@ export function compareVersions(a: MergeKey, b: MergeKey): number {
   return 0;
 }
 
+type ClaimKey = { received_date: string; content_hash: string };
+
+/** Positive when `a` replaces `b`, for two rows about the same claim. */
+export function compareClaims(a: ClaimKey, b: ClaimKey): number {
+  if (a.received_date !== b.received_date) return a.received_date > b.received_date ? 1 : -1;
+  if (a.content_hash !== b.content_hash) return a.content_hash > b.content_hash ? 1 : -1;
+  return 0;
+}
+
 /** Picks from ALL stored versions, so the order they arrived in cannot matter. */
 export function pickWinner<T extends MergeKey>(versions: readonly [T, ...T[]]): T {
   return versions.reduce((best, v) => (compareVersions(v, best) > 0 ? v : best));

@@ -3,8 +3,8 @@
 Merges Atlasyn Health member exports and recent claims into one golden record per
 member, and serves those records to care-management agents. All data is synthetic.
 
-**Status:** milestone 2 of 6. The merge, gap, contactability and priority rules exist as
-tested functions in `src/domain`. Nothing is ingested or served yet.
+**Status:** milestone 3 of 6. The supplied files are validated, stored and merged into
+golden records at startup. There is no API to read them yet.
 
 ## Run locally
 
@@ -47,6 +47,17 @@ Set `TEST_DATABASE_URL` to use a different server; its user must be able to crea
 3. Set the health check path to `/readyz`.
 
 Migrations run at startup under an advisory lock, so there is no separate release step.
+
+## Assumptions
+
+| Assumption | Who confirms |
+|---|---|
+| `do_not_contact` values `true`, `"true"`, `"yes"`, `"y"`, `"1"` and `1` (text trimmed, any case) are all opt-outs, and are permanent once seen. Only boolean `false` means no opt-out. Anything else, including `"false"` as text, is consent unknown: the member is not contactable, but a later clear answer can change that. Every value that is not a real boolean adds a data-quality warning. | Nadia Thorne (compliance) |
+| A missing `phone` or `sms` preference counts as not permitted. If neither channel is permitted, the member is blocked with `no_permitted_channel`. | To be confirmed |
+| Phone numbers are US numbers. Valid ones are returned as `+13035550101`; a number from any other country would be marked `invalid`. | To be confirmed |
+| When a phone is unusable and the last outcome was `wrong_number`, `phone_status` is `invalid`, not `suspect`. | To be confirmed |
+| A gap code listed twice in one record counts once, so it cannot raise a member's priority. | To be confirmed |
+| A claim whose `note` is neither `closes_gap` nor `informational` is rejected, so a misspelling shows up in the rejected counts instead of quietly leaving a gap open. | To be confirmed |
 
 ## What I cut
 

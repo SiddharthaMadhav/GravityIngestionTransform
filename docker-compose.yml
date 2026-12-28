@@ -20,6 +20,7 @@ services:
     environment:
       DATABASE_URL: postgres://harborview:harborview@db:5432/harborview
       PORT: "3000"
+      SEED_ON_START: "true"
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:

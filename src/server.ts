@@ -1,3 +1,4 @@
+import { bootstrap } from './bootstrap.js';
 import { loadConfig } from './config.js';
 import { migrate } from './db/migrate.js';
 import { createPool } from './db/pool.js';
@@ -25,6 +26,7 @@ try {
   await app.listen({ host: '0.0.0.0', port: config.PORT });
   const applied = await migrate(pool);
   logger.info({ applied }, 'migrations complete');
+  await bootstrap(pool, logger, { seed: config.SEED_ON_START, now: () => new Date() });
 } catch (err) {
   // Exit so the platform restarts us, for example when Postgres is not up yet.
   logger.fatal({ err }, 'startup failed');

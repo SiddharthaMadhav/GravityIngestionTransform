@@ -1,7 +1,7 @@
 export const RISK_LEVELS = ['Very High', 'High', 'Moderate', 'Low'] as const;
 export type RiskLevel = (typeof RISK_LEVELS)[number];
 
-/** null means the source value was missing or was not a boolean. */
+/** null means not known. doNotContact is read by parseDoNotContact. */
 export interface ContactPrefs {
   phone: boolean | null;
   sms: boolean | null;

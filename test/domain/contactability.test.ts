@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { combineSuppressions, contactability } from '../../src/domain/contactability.js';
+import { contactability, parseDoNotContact } from '../../src/domain/contactability.js';
 import type { ContactPrefs } from '../../src/domain/types.js';
 import { NOT_SUPPRESSED, version } from './fixtures.js';
 
@@ -65,12 +65,23 @@ test('only an explicitly permitted channel is returned', () => {
   expect(contactability(withPrefs({ phone: null }), NOT_SUPPRESSED).allowed_channels).toEqual(['sms']);
 });
 
-test('suppression is sticky in either order', () => {
-  expect(combineSuppressions([optOut, NOT_SUPPRESSED])).toEqual(optOut);
-  expect(combineSuppressions([NOT_SUPPRESSED, optOut])).toEqual(optOut);
-  expect(combineSuppressions([deceased, NOT_SUPPRESSED, optOut])).toEqual({
-    doNotContact: true,
-    deceased: true,
-  });
-  expect(combineSuppressions([])).toEqual(NOT_SUPPRESSED);
+test.each([
+  [true, true],
+  ['true', true],
+  [' TRUE ', true],
+  ['Yes', true],
+  ['y', true],
+  ['1', true],
+  [1, true],
+  [false, false],
+  ['false', null],
+  ['no', null],
+  ['', null],
+  [0, null],
+  [2, null],
+  [null, null],
+  [undefined, null],
+  [[true], null],
+])('parseDoNotContact(%j) is %j', (value, expected) => {
+  expect(parseDoNotContact(value)).toBe(expected);
 });
