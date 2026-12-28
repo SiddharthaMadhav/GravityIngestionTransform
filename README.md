@@ -7,6 +7,9 @@ Two quality measures are tracked: BCS-E (breast cancer screening) and CBP (blood
 control). An open gap is a measure the member has not met yet. How this would grow to 5M
 records per tenant is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
+**Live:** https://api-production-51003cce.up.railway.app (`/healthz` and `/readyz` are open;
+everything else needs a key, which is not in this repo)
+
 ## Run locally
 
 Needs Node.js 22+ and Docker.
@@ -73,6 +76,9 @@ Set `TEST_DATABASE_URL` to use a different server; its user must be able to crea
 2. On the app service, set `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`, `SEED_ON_START` to `true`,
    the three API keys and `SESSION_SECRET`. Railway sets `PORT`.
 3. Set the health check path to `/readyz`.
+
+The live service is deployed from a local checkout with `railway up --service api`, so a push to
+GitHub does not redeploy it.
 
 Migrations run at startup under an advisory lock, so there is no separate release step.
 
